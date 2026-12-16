@@ -139,6 +139,11 @@ function cabecera(msg, nombre) {
   return c ? c.value : '';
 }
 
+// Gmail devuelve el resumen con códigos HTML (&#39;, &amp;…): se convierten en texto normal.
+function textoPlano(s) {
+  return new DOMParser().parseFromString(s || '', 'text/html').documentElement.textContent || '';
+}
+
 function separarRemitente(texto) {
   const m = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(texto);
   if (m) return { nombre: m[1].trim() || m[2], email: m[2] };
@@ -164,7 +169,7 @@ export async function correos(cuantos = 15) {
         de: r.nombre,
         deEmail: r.email,
         asunto: cabecera(m, 'Subject') || '(sin asunto)',
-        resumen: m.snippet || '',
+        resumen: textoPlano(m.snippet),
         fecha: new Date(Number(m.internalDate)),
         noLeido: (m.labelIds || []).includes('UNREAD'),
         enlace: `https://mail.google.com/mail/u/0/#inbox/${m.id}`,
