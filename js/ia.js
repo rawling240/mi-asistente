@@ -1,0 +1,234 @@
+// Motor de reglas (sin IA de pago): entiende órdenes en español, escribe el resumen del día
+// y detecta tareas o citas en los correos. Todo funciona dentro del dispositivo.
+import { COLORES, NOMBRE } from './config.js';
+import { DIAS, MESES, iso, sumarDias, norm, mayus, pad, saludo, horaDe, hoyIso } from './util.js';
+
+const NOMBRES_DIA = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+const NOMBRES_MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+export function colorPorTexto(texto) {
+  const n = norm(texto);
+  if (/dentista|medic|doctor|hospital|analitica|revision|pediatra|fisio|oculista|cardiolog|ginecolog|matrona|ecograf|urgencias|centro de salud|enfermer|vacuna/.test(n)) return { clave: 'medico', id: COLORES.medico };
+  if (/\bcena\b|comida con|cumple|quedada|amigos|boda|fiesta|cafe con|\bcopa\b|barbacoa|celebr|bautizo|comunion/.test(n)) return { clave: 'social', id: COLORES.social };
+  if (/reunion|cliente|proveedor|taller|tecnotac|entrega|visita|presupuesto|videollamada|teams|llamada|feria/.test(n)) return { clave: 'trabajo', id: COLORES.trabajo };
+  return { clave: 'ninguno', id: null };
+}
+
+// ---------- Órdenes escritas o dictadas ----------
+function aMinutos(cantidad, unidad) {
+  const n = parseFloat(String(cantidad).replace(',', '.'));
+  if (/^d/.test(unidad)) return Math.round(n * 1440);
+  if (/^h/.test(unidad)) return Math.round(n * 60);
+  return Math.round(n);
+}
+
+export function parseOrden(texto, ahora = new Date()) {
+  const t = texto.replace(/\s+/g, ' ').trim();
+  const n = norm(t); // misma longitud que t
+  const usado = new Array(t.length).fill(false);
+  const marcar = (m) => {
+    for (let i = m.index; i < m.index + m[0].length; i++) usado[i] = true;
+  };
+  const buscar = (re) => {
+    const m = re.exec(n);
+    if (m) marcar(m);
+    return m;
+  };
+
+  // --- tipo de orden ---
+  let m;
+  if ((m = /^(?:por favor |oye |vale )?(borra|borrar|elimina|eliminar|quita|quitar|cancela|cancelar)\s+(?:la |el |las |los )?(cita|reunion|evento|tarea|nota)?\s*(?:de la |del |de |sobre )?(.+)$/.exec(n))) {
+    return { tipo: 'borrar', objeto: m[2] || null, busca: m[3].trim() };
+  }
+  if ((m = /^(?:marca |pon )?(hecha|hecho|completa|completada|completado|terminada|terminado|termina|finaliza|ya he hecho|he hecho)\s+(?:la |el )?(?:tarea )?(?:de |del |de la )?(.+)$/.exec(n))) {
+    return { tipo: 'completar', busca: m[2].trim() };
+  }
+  if ((m = /^(?:anota |apunta |crea |a[nñ]ade )?(?:una )?nota\s*(?:de |del |sobre )?([^:]{0,30}:)?\s*(.+)$/.exec(n)) && /^(?:anota |apunta |crea |a[nñ]ade )?(?:una )?nota\b/.test(n)) {
+    const texto2 = t.slice(t.length - m[2].length);
+    const tema = m[1] ? t.slice(n.indexOf(m[1]), n.indexOf(m[1]) + m[1].length - 1).trim() : '';
+    return { tipo: 'nota', tema: tema ? mayus(tema) : '', texto: texto2 };
+  }
+
+  let tipo = 'tarea';
+  const kCita = /^(?:(?:crea|a[nñ]ade|apunta|pon|programa|agenda|agendame|apuntame|ponme)\s+)?(?:(?:una|la|en el calendario|en la agenda)\s+)?(cita|reunion|evento|quedada)\b/.exec(n);
+  const kTarea = /^(?:(?:crea|a[nñ]ade|apunta|pon|ponme|apuntame)\s+)?(?:(?:una|la|en la lista)\s+)?(tarea|pendiente|recordatorio)\b/.exec(n);
+  if (kCita) {
+    tipo = 'cita';
+    // "reunión" y "quedada" forman parte del título; "cita" y "evento" no
+    if (/^(cita|evento)$/.test(kCita[1])) marcar(kCita);
+    else {
+      const previo = kCita[0].slice(0, kCita[0].length - kCita[1].length);
+      for (let i = kCita.index; i < kCita.index + previo.length; i++) usado[i] = true;
+    }
+  } else if (kTarea) {
+    marcar(kTarea);
+  } else {
+    const verbo = /^(?:crea|a[nñ]ade|apunta|ponme|apuntame|recuerdame|recuerda)\s+/.exec(n);
+    if (verbo) marcar(verbo);
+  }
+
+  // --- prioridad ---
+  let prioridad = 'normal';
+  if (buscar(/\b(urgentisimo|urgente|prioridad alta|maxima prioridad|importante)\b/)) prioridad = 'alta';
+  else if (buscar(/\b(prioridad baja|sin prisa|cuando pueda|poca prioridad)\b/)) prioridad = 'baja';
+
+  // --- avisos (solo citas): "avisos 1 día antes, 2 horas antes" ---
+  let avisos = [];
+  const av = /\bavis\w*\b(.*)$/.exec(n);
+  if (av) {
+    const re = /(\d+(?:[.,]\d+)?)\s*(minutos?|min|horas?|h|dias?|d)\b/g;
+    let x;
+    while ((x = re.exec(av[1]))) avisos.push(aMinutos(x[1], x[2]));
+    marcar(av);
+    avisos = [...new Set(avisos)].sort((a, b) => b - a);
+  }
+
+  // --- duración ---
+  let duracion = null;
+  const du = buscar(/\bdurante\s+(\d+(?:[.,]\d+)?)\s*(horas?|h|minutos?|min)\b/);
+  if (du) duracion = aMinutos(du[1], du[2]);
+
+  // --- fecha ---
+  let fecha = null;
+  const hoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+  let f;
+  if ((f = buscar(/\bpasado\s+manana\b/))) fecha = sumarDias(hoy, 2);
+  else if ((f = buscar(/\bmanana\b(?!\s+por la)/))) fecha = sumarDias(hoy, 1);
+  else if ((f = buscar(/\bhoy\b/))) fecha = hoy;
+  else if ((f = buscar(/\ben\s+(\d+)\s+dias?\b/))) fecha = sumarDias(hoy, parseInt(f[1], 10));
+  else if ((f = buscar(/\b(?:la\s+)?(?:semana\s+que\s+viene|proxima\s+semana)\b/))) fecha = sumarDias(hoy, ((8 - hoy.getDay()) % 7) || 7);
+  else if ((f = buscar(/\b(\d{1,2})\s+de\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)(?:\s+de\s+(\d{4}))?\b/))) {
+    const mes = NOMBRES_MES.indexOf(f[2]);
+    let anio = f[3] ? parseInt(f[3], 10) : hoy.getFullYear();
+    let d = new Date(anio, mes, parseInt(f[1], 10));
+    if (!f[3] && d < hoy) d = new Date(anio + 1, mes, parseInt(f[1], 10));
+    fecha = d;
+  } else if ((f = buscar(/\b(\d{1,2})[\/-](\d{1,2})(?:[\/-](\d{2,4}))?\b/))) {
+    let anio = f[3] ? parseInt(f[3], 10) : hoy.getFullYear();
+    if (anio < 100) anio += 2000;
+    let d = new Date(anio, parseInt(f[2], 10) - 1, parseInt(f[1], 10));
+    if (!f[3] && d < hoy) d = new Date(anio + 1, parseInt(f[2], 10) - 1, parseInt(f[1], 10));
+    fecha = d;
+  } else if ((f = buscar(/\b(?:el\s+|este\s+|proximo\s+|el\s+proximo\s+)?(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/))) {
+    const objetivo = NOMBRES_DIA.indexOf(f[1]);
+    let dif = (objetivo - hoy.getDay() + 7) % 7;
+    if (dif === 0) dif = 7;
+    fecha = sumarDias(hoy, dif);
+  }
+
+  // --- hora ---
+  let horaIni = null;
+  let horaFin = null;
+  const ajustar = (hh, mm, franja) => {
+    let H = hh;
+    if ((franja === 'tarde' || franja === 'noche') && H < 12) H += 12;
+    else if (!franja && H >= 1 && H <= 7) H += 12; // "a las 5" casi siempre es por la tarde
+    return `${pad(H)}:${pad(mm)}`;
+  };
+  let r;
+  if ((r = buscar(/\bde\s+(\d{1,2})(?:[:.h](\d{2}))?\s+a\s+(\d{1,2})(?:[:.h](\d{2}))?(?:\s*h(?:oras)?)?\b/))) {
+    horaIni = ajustar(parseInt(r[1], 10), parseInt(r[2] || '0', 10));
+    horaFin = ajustar(parseInt(r[3], 10), parseInt(r[4] || '0', 10));
+  } else if ((r = buscar(/\b(?:a\s+las?|sobre\s+las?)\s+(\d{1,2})(?:[:.h](\d{2}))?(?:\s+(y media|y cuarto|menos cuarto))?(?:\s*horas?\b)?(?:\s+de\s+la\s+(manana|tarde|noche))?\b/))
+    || (r = buscar(/\b(\d{1,2})[:.](\d{2})()(?:\s*h(?:oras)?\b)?(?:\s+de\s+la\s+(manana|tarde|noche))?\b/))) {
+    let hh = parseInt(r[1], 10);
+    let mm = parseInt(r[2] || '0', 10);
+    if (r[3] === 'y media') mm = 30;
+    else if (r[3] === 'y cuarto') mm = 15;
+    else if (r[3] === 'menos cuarto') {
+      hh -= 1;
+      mm = 45;
+    }
+    horaIni = ajustar(hh, mm, r[4]);
+  }
+  if (horaIni && !horaFin && duracion) {
+    const [hh, mm] = horaIni.split(':').map(Number);
+    horaFin = horaDe(new Date(2000, 0, 1, hh, mm + duracion));
+  }
+
+  // --- título ---
+  let titulo = '';
+  for (let i = 0; i < t.length; i++) if (!usado[i]) titulo += t[i];
+  titulo = titulo
+    .replace(/\b(?:el|la|los|las|para|en|a|de|del|por favor)\s*(?=$)/gi, '')
+    .replace(/^[\s,:;.\-–]+|[\s,:;.\-–]+$/g, '')
+    .replace(/^(?:de la|de|del|el|la|para|que|un|una)\s+/i, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  titulo = mayus(titulo);
+
+  // Si parece una cita (hay hora y el texto sugiere cita), la tratamos como cita
+  if (tipo === 'tarea' && !kTarea && horaIni && fecha && /reunion|cita|visita|cena|comida|dentista|medico|quedamos|llamada/.test(norm(titulo))) tipo = 'cita';
+  if (tipo === 'cita' && !fecha) fecha = hoy;
+
+  const color = colorPorTexto(titulo);
+  return {
+    tipo,
+    titulo,
+    prioridad,
+    fecha: fecha ? iso(fecha) : '',
+    horaIni,
+    horaFin,
+    avisos,
+    color: color.id,
+    colorClave: color.clave,
+  };
+}
+
+// ---------- Búsqueda por texto (para borrar o completar) ----------
+const PALABRAS_VACIAS = new Set(['de', 'del', 'la', 'el', 'las', 'los', 'un', 'una', 'y', 'a', 'en', 'con', 'para', 'por']);
+export function coincide(titulo, busca) {
+  const palabras = norm(busca).split(/\s+/).filter((p) => p && !PALABRAS_VACIAS.has(p));
+  if (!palabras.length) return false;
+  const nt = norm(titulo);
+  return palabras.every((p) => nt.includes(p));
+}
+
+// ---------- Resumen del día ----------
+function listaCitas(evs) {
+  return evs.map((e) => (e.todoElDia ? `${e.titulo} (todo el día)` : `${e.titulo} a las ${horaDe(e.inicio)}`));
+}
+
+export function resumenDia({ ahora = new Date(), eventosHoy, eventosManana, tareas, noLeidos, sugerencias = 0, googleConectado }) {
+  const lineas = [];
+  lineas.push(`${saludo(ahora)}, ${NOMBRE}.`);
+  const pendientesHoy = eventosHoy.filter((e) => e.todoElDia || e.fin >= ahora);
+  if (googleConectado) {
+    if (!pendientesHoy.length) lineas.push('No te quedan citas hoy.');
+    else if (pendientesHoy.length === 1) lineas.push(`Hoy te queda una cita: ${listaCitas(pendientesHoy)[0]}.`);
+    else lineas.push(`Hoy te quedan ${pendientesHoy.length} citas: ${listaCitas(pendientesHoy).join('; ')}.`);
+    if (eventosManana.length) lineas.push(`Mañana: ${listaCitas(eventosManana).join('; ')}.`);
+  } else {
+    lineas.push('Conecta Google para ver aquí tus citas y tu correo.');
+  }
+  const abiertas = tareas.filter((t) => !t.hecha);
+  const altas = abiertas.filter((t) => t.prioridad === 'alta');
+  const hoy = hoyIso();
+  const vencen = abiertas.filter((t) => t.fecha && t.fecha <= hoy);
+  const partes = [];
+  if (altas.length) partes.push(`${altas.length} de máxima prioridad`);
+  if (vencen.length) partes.push(`${vencen.length} que ${vencen.length === 1 ? 'vence' : 'vencen'} hoy o ya ${vencen.length === 1 ? 'venció' : 'vencieron'}`);
+  lineas.push(abiertas.length ? `Tienes ${abiertas.length} tareas pendientes${partes.length ? ': ' + partes.join(' y ') : ''}.` : 'No tienes tareas pendientes.');
+  if (googleConectado) {
+    lineas.push(noLeidos ? `Tienes ${noLeidos} correos sin leer${sugerencias ? `, y ${sugerencias} parecen tareas o citas` : ''}.` : 'No tienes correos sin leer.');
+  }
+  return lineas;
+}
+
+// ---------- Correos que parecen tareas o citas ----------
+export function analizarCorreo(c) {
+  const texto = `${c.asunto} ${c.resumen}`;
+  const n = norm(texto);
+  const remitente = norm(`${c.de} ${c.deEmail}`);
+  if (/no-?reply|noreply|newsletter|news@|marketing|notificacion|mailer|boletin|promo/.test(remitente)) return null;
+  if (/oferta|descuento|% de dto|adviento|webinar|novedades|suscri/.test(n) && !/pedido|presupuesto/.test(n)) return null;
+  const limpio = c.asunto.replace(/^((re|rv|fw|fwd|reenv)\s*:\s*)+/i, '').trim();
+  if (/reunion|cita\b|quedamos|videollamada/.test(n) && /\d{1,2}[:.]\d{2}|a las \d/.test(n)) {
+    const o = parseOrden(`${limpio} ${c.resumen}`.slice(0, 200));
+    return { tipo: 'cita', titulo: limpio, orden: o };
+  }
+  if (/pedido|urgente|impresion|presupuesto|revisar|necesito|por favor|plazo|entrega|modificar|cambiar/.test(n)) {
+    return { tipo: 'tarea', titulo: limpio, prioridad: /urgente|muy urgente/.test(n) ? 'alta' : 'normal' };
+  }
+  return null;
+}

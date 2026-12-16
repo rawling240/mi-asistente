@@ -1,0 +1,174 @@
+// Inicio de sesión con Google (Firebase Auth) y acceso a Google Calendar y Gmail.
+// El permiso de Google dura 1 hora: pasado ese tiempo la app muestra "Conectar".
+import { cargarFirebase } from './firebase.js';
+import { EMAIL_PERMITIDO, SCOPES, ZONA } from './config.js';
+import { pad, horaDe } from './util.js';
+
+const CLAVE_TOKEN = 'pv_gtoken';
+
+function leerToken() {
+  try {
+    const t = JSON.parse(localStorage.getItem(CLAVE_TOKEN) || 'null');
+    if (t && t.exp > Date.now()) return t.t;
+  } catch { /* nada */ }
+  return null;
+}
+const guardarToken = (t) => localStorage.setItem(CLAVE_TOKEN, JSON.stringify({ t, exp: Date.now() + 55 * 60 * 1000 }));
+const olvidarToken = () => localStorage.removeItem(CLAVE_TOKEN);
+
+export const hayToken = () => !!leerToken();
+
+// ---------- sesión ----------
+export async function alCambiarSesion(cb) {
+  const { auth, Auth } = await cargarFirebase();
+  return Auth.onAuthStateChanged(auth, (user) => cb(user));
+}
+
+export async function entrar() {
+  const { auth, Auth } = await cargarFirebase();
+  const proveedor = new Auth.GoogleAuthProvider();
+  SCOPES.forEach((s) => proveedor.addScope(s));
+  proveedor.setCustomParameters({ login_hint: EMAIL_PERMITIDO, prompt: 'select_account' });
+  const res = await Auth.signInWithPopup(auth, proveedor);
+  const cred = Auth.GoogleAuthProvider.credentialFromResult(res);
+  if (cred && cred.accessToken) guardarToken(cred.accessToken);
+  return res.user;
+}
+
+export async function salir() {
+  const { auth, Auth } = await cargarFirebase();
+  olvidarToken();
+  await Auth.signOut(auth);
+}
+
+export const emailPermitido = (user) => !!user && (user.email || '').toLowerCase() === EMAIL_PERMITIDO;
+
+// ---------- llamadas a las API de Google ----------
+async function api(url, opciones = {}) {
+  const token = leerToken();
+  if (!token) throw Object.assign(new Error('Falta conectar Google'), { codigo: 'token' });
+  const r = await fetch(url, {
+    ...opciones,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(opciones.headers || {}) },
+  });
+  if (r.status === 401) {
+    olvidarToken();
+    throw Object.assign(new Error('El permiso de Google ha caducado'), { codigo: 'token' });
+  }
+  if (r.status === 204) return null;
+  const datos = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const motivo = datos?.error?.errors?.[0]?.reason || datos?.error?.status || r.status;
+    const msg = datos?.error?.message || `Error ${r.status}`;
+    throw Object.assign(new Error(msg), { codigo: String(motivo), estado: r.status });
+  }
+  return datos;
+}
+
+// ---------- Google Calendar ----------
+const CAL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
+
+function aEvento(e) {
+  const todoElDia = !!e.start?.date;
+  const inicio = new Date(e.start.dateTime || e.start.date + 'T00:00:00');
+  const fin = new Date(e.end?.dateTime || (e.end?.date ? e.end.date + 'T00:00:00' : inicio));
+  return {
+    id: e.id,
+    titulo: e.summary || '(sin título)',
+    inicio,
+    fin,
+    todoElDia,
+    color: e.colorId || null,
+    lugar: e.location || '',
+    enlace: e.htmlLink || '',
+  };
+}
+
+export async function eventos(desde, hasta) {
+  const p = new URLSearchParams({
+    timeMin: desde.toISOString(),
+    timeMax: hasta.toISOString(),
+    singleEvents: 'true',
+    orderBy: 'startTime',
+    maxResults: '60',
+  });
+  const d = await api(`${CAL}?${p}`);
+  return (d.items || []).filter((e) => e.status !== 'cancelled').map(aEvento);
+}
+
+function fechaHoraLocal(fecha, hora) {
+  return `${fecha}T${hora}:00`;
+}
+
+// {titulo, fecha:'2026-12-22', horaIni:'12:30'|null, horaFin:'13:30'|null, color, avisos:[minutos]}
+export async function crearEvento({ titulo, fecha, horaIni, horaFin, color, avisos, lugar }) {
+  const cuerpo = { summary: titulo };
+  if (lugar) cuerpo.location = lugar;
+  if (horaIni) {
+    let fin = horaFin;
+    if (!fin) {
+      const [hh, mm] = horaIni.split(':').map(Number);
+      const d = new Date(2000, 0, 1, hh + 1, mm);
+      fin = horaDe(d);
+    }
+    cuerpo.start = { dateTime: fechaHoraLocal(fecha, horaIni), timeZone: ZONA };
+    cuerpo.end = { dateTime: fechaHoraLocal(fecha, fin), timeZone: ZONA };
+  } else {
+    const [y, m, d] = fecha.split('-').map(Number);
+    const sig = new Date(y, m - 1, d + 1);
+    cuerpo.start = { date: fecha };
+    cuerpo.end = { date: `${sig.getFullYear()}-${pad(sig.getMonth() + 1)}-${pad(sig.getDate())}` };
+  }
+  if (color) cuerpo.colorId = String(color);
+  if (avisos && avisos.length) {
+    cuerpo.reminders = { useDefault: false, overrides: avisos.map((minutes) => ({ method: 'popup', minutes })) };
+  }
+  const e = await api(CAL, { method: 'POST', body: JSON.stringify(cuerpo) });
+  return aEvento(e);
+}
+
+export async function borrarEvento(id) {
+  await api(`${CAL}/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+// ---------- Gmail (solo lectura) ----------
+const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
+
+function cabecera(msg, nombre) {
+  const c = (msg.payload?.headers || []).find((x) => x.name.toLowerCase() === nombre.toLowerCase());
+  return c ? c.value : '';
+}
+
+function separarRemitente(texto) {
+  const m = /^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/.exec(texto);
+  if (m) return { nombre: m[1].trim() || m[2], email: m[2] };
+  return { nombre: texto, email: texto };
+}
+
+export async function correos(cuantos = 15) {
+  const [etiqueta, lista] = await Promise.all([
+    api(`${GMAIL}/labels/INBOX`),
+    api(`${GMAIL}/messages?maxResults=${cuantos}&labelIds=INBOX`),
+  ]);
+  const ids = (lista.messages || []).map((m) => m.id);
+  const meta = new URLSearchParams();
+  meta.set('format', 'metadata');
+  ['From', 'Subject', 'Date'].forEach((x) => meta.append('metadataHeaders', x));
+  const mensajes = await Promise.all(ids.map((id) => api(`${GMAIL}/messages/${id}?${meta}`)));
+  return {
+    noLeidos: etiqueta.messagesUnread || 0,
+    lista: mensajes.map((m) => {
+      const r = separarRemitente(cabecera(m, 'From'));
+      return {
+        id: m.id,
+        de: r.nombre,
+        deEmail: r.email,
+        asunto: cabecera(m, 'Subject') || '(sin asunto)',
+        resumen: m.snippet || '',
+        fecha: new Date(Number(m.internalDate)),
+        noLeido: (m.labelIds || []).includes('UNREAD'),
+        enlace: `https://mail.google.com/mail/u/0/#inbox/${m.id}`,
+      };
+    }),
+  };
+}

@@ -1,0 +1,750 @@
+// Panel de vida: pantallas y lógica principal.
+import { h, vaciar, aviso, ventana, iso, hoyIso, deIso, sumarDias, fechaLarga, etiquetaDia, horaDe, pad, mayus } from './util.js';
+import * as almacen from './store.js';
+import * as google from './google.js';
+import * as demo from './demo.js';
+import { parseOrden, coincide, resumenDia, analizarCorreo, colorPorTexto } from './ia.js';
+import { TAREAS_INICIALES } from './semilla.js';
+import { COLORES } from './config.js';
+
+const $ = (id) => document.getElementById(id);
+const estado = {
+  modo: null, // 'nube' | 'demo'
+  cuentas: null,
+  usuario: null,
+  tareas: [],
+  diario: [],
+  notas: [],
+  eventos: [],
+  correos: [],
+  noLeidos: 0,
+  conectado: false,
+  errorCal: '',
+  errorCorreo: '',
+  cargando: false,
+  pestana: 'resumen',
+  borrandoId: null,
+  verHechas: false,
+  cancelar: [],
+  repintarPendiente: false,
+};
+
+const PESTANAS = [
+  ['resumen', '⌂', 'Resumen'],
+  ['agenda', '📅', 'Agenda'],
+  ['tareas', '✔', 'Tareas'],
+  ['correo', '✉', 'Correo'],
+  ['diario', '📓', 'Diario'],
+];
+
+// ---------- pequeños ayudantes ----------
+function confirmar(texto, boton = 'Sí, borrar') {
+  return new Promise((resolver) => {
+    ventana('Confirmar', h('p', null, texto), [
+      { texto: 'No', fn: () => resolver(false) },
+      { texto: boton, clase: 'peligro', fn: () => resolver(true) },
+    ]);
+  });
+}
+const ordenPrioridad = { alta: 0, normal: 1, baja: 2 };
+function tareasAbiertas() {
+  return estado.tareas
+    .filter((t) => !t.hecha)
+    .sort((a, b) =>
+      (ordenPrioridad[a.prioridad] ?? 1) - (ordenPrioridad[b.prioridad] ?? 1) ||
+      (a.fecha || '9999') .localeCompare(b.fecha || '9999') ||
+      (a.creada || '').localeCompare(b.creada || ''));
+}
+const claseColor = (c) => (c ? `c${c}` : '');
+function horaRelativa(fecha) {
+  const hoy = new Date();
+  return fecha.toDateString() === hoy.toDateString() ? horaDe(fecha) : `${pad(fecha.getDate())}/${pad(fecha.getMonth() + 1)}`;
+}
+const descartados = () => new Set(JSON.parse(localStorage.getItem('pv_descartados') || '[]'));
+const descartar = (id) => localStorage.setItem('pv_descartados', JSON.stringify([...descartados(), id].slice(-200)));
+
+// ---------- repintado ----------
+function repintar() {
+  const activo = document.activeElement;
+  if (activo && $('vista').contains(activo) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activo.tagName)) {
+    estado.repintarPendiente = true;
+    return;
+  }
+  estado.repintarPendiente = false;
+  pintarMenu();
+  const v = vaciar($('vista'));
+  const vistas = { resumen: vistaResumen, agenda: vistaAgenda, tareas: vistaTareas, correo: vistaCorreo, diario: vistaDiario };
+  v.append(...[].concat(vistas[estado.pestana]()).filter(Boolean));
+}
+document.addEventListener('focusout', () => {
+  if (estado.repintarPendiente) setTimeout(repintar, 150);
+});
+
+function pintarMenu() {
+  const urgentes = tareasAbiertas().filter((t) => t.prioridad === 'alta').length;
+  const menu = vaciar($('menu'));
+  PESTANAS.forEach(([id, icono, nombre]) => {
+    let punto = 0;
+    if (id === 'tareas') punto = urgentes;
+    if (id === 'correo') punto = estado.noLeidos;
+    menu.append(
+      h('button', { type: 'button', class: estado.pestana === id ? 'activa' : '', onclick: () => cambiarPestana(id) },
+        h('span', { class: 'ic' }, icono), h('span', null, nombre), punto ? h('span', { class: 'punto' }, punto > 99 ? '99+' : punto) : null)
+    );
+  });
+}
+function cambiarPestana(id) {
+  estado.pestana = id;
+  estado.borrandoId = null;
+  repintar();
+  window.scrollTo({ top: 0 });
+}
+
+// ---------- tareas ----------
+async function guardarTarea(t) {
+  const id = t.id || almacen.nuevoId();
+  const { id: _omitido, ...datos } = t;
+  await almacen.guardar('tareas', id, {
+    titulo: datos.titulo,
+    prioridad: datos.prioridad || 'normal',
+    fecha: datos.fecha || '',
+    hora: datos.hora || '',
+    origen: datos.origen || '',
+    hecha: !!datos.hecha,
+    creada: datos.creada || new Date().toISOString(),
+    completada: datos.completada || '',
+  });
+  return id;
+}
+
+function marcarHecha(t) {
+  estado.borrandoId = null;
+  almacen.guardar('tareas', t.id, { hecha: true, completada: new Date().toISOString() });
+  aviso(`Tarea terminada: ${t.titulo.slice(0, 50)}`, {
+    texto: 'Deshacer',
+    fn: () => almacen.guardar('tareas', t.id, { hecha: false, completada: '' }),
+  });
+}
+
+function filaTarea(t) {
+  const borrando = estado.borrandoId === t.id;
+  const hoy = hoyIso();
+  const vence = t.fecha && t.fecha <= hoy;
+  return h('div', { class: `fila tarea ${borrando ? 'borrando' : ''}` },
+    h('button', {
+      class: 'circulo',
+      type: 'button',
+      'aria-label': 'Terminar tarea',
+      onclick: () => {
+        estado.borrandoId = borrando ? null : t.id;
+        repintar();
+      },
+    }),
+    h('div', { class: 'cuerpo' },
+      h('div', { class: 'titulo', onclick: () => editarTarea(t), style: 'cursor:pointer' }, t.titulo),
+      h('div', { class: 'meta' },
+        h('span', { class: `etq ${t.prioridad || 'normal'}` }, t.prioridad === 'alta' ? 'Máxima' : t.prioridad === 'baja' ? 'Baja' : 'Normal'),
+        t.fecha ? h('span', { class: vence ? 'etq vence' : '' }, `${vence && t.fecha < hoy ? 'Venció' : 'Para'} ${etiquetaDia(t.fecha).toLowerCase()}${t.hora ? ' · ' + t.hora : ''}`) : null,
+        t.origen ? h('span', null, ` · ${t.origen}`) : null),
+      borrando
+        ? h('div', { class: 'acciones' },
+          h('span', null, '¿Terminarla y quitarla de la lista?'),
+          h('button', { class: 'btn pequeno peligro', type: 'button', onclick: () => marcarHecha(t) }, 'Sí, borrar'),
+          h('button', { class: 'btn pequeno', type: 'button', onclick: () => { estado.borrandoId = null; repintar(); } }, 'No'))
+        : null));
+}
+
+function editarTarea(t) {
+  const nueva = !t || !t.id;
+  const base = t || { titulo: '', prioridad: 'normal', fecha: '', origen: '' };
+  const titulo = h('input', { type: 'text', value: base.titulo, placeholder: 'Qué hay que hacer' });
+  const prio = h('select', null,
+    ['alta', 'normal', 'baja'].map((p) => h('option', { value: p, selected: base.prioridad === p }, p === 'alta' ? 'Máxima prioridad' : mayus(p))));
+  const fecha = h('input', { type: 'date', value: base.fecha || '' });
+  const origen = h('input', { type: 'text', value: base.origen || '', placeholder: 'Opcional: de dónde viene' });
+  const contenido = h('div', null,
+    h('label', { class: 'campo' }, 'Tarea'), titulo,
+    h('div', { class: 'dos-col' },
+      h('div', null, h('label', { class: 'campo' }, 'Prioridad'), prio),
+      h('div', null, h('label', { class: 'campo' }, 'Para el día'), fecha)),
+    h('label', { class: 'campo' }, 'Nota'), origen);
+  ventana(nueva ? 'Nueva tarea' : 'Editar tarea', contenido, [
+    { texto: 'Cancelar' },
+    {
+      texto: 'Guardar',
+      clase: 'primario',
+      fn: async () => {
+        if (!titulo.value.trim()) {
+          titulo.focus();
+          return false;
+        }
+        await guardarTarea({ ...base, titulo: titulo.value.trim(), prioridad: prio.value, fecha: fecha.value, origen: origen.value.trim() });
+        aviso(nueva ? 'Tarea añadida' : 'Tarea guardada');
+      },
+    },
+  ]);
+}
+
+async function importarTareasIniciales() {
+  for (const t of TAREAS_INICIALES) {
+    const existe = estado.tareas.find((x) => x.id === t.id);
+    if (!existe) await guardarTarea(t);
+  }
+  aviso('Tareas iniciales importadas');
+}
+
+function vistaTareas() {
+  const abiertas = tareasAbiertas();
+  const hechas = estado.tareas.filter((t) => t.hecha).sort((a, b) => (b.completada || '').localeCompare(a.completada || ''));
+  const campo = h('input', { type: 'text', placeholder: 'Nueva tarea…', 'aria-label': 'Nueva tarea' });
+  const prio = h('select', { 'aria-label': 'Prioridad' }, h('option', { value: 'normal' }, 'Normal'), h('option', { value: 'alta' }, 'Máxima'), h('option', { value: 'baja' }, 'Baja'));
+  const anadir = async () => {
+    if (!campo.value.trim()) return;
+    await guardarTarea({ titulo: campo.value.trim(), prioridad: prio.value });
+    campo.value = '';
+    aviso('Tarea añadida');
+  };
+  campo.addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), anadir()));
+  const grupos = [['alta', 'Máxima prioridad'], ['normal', 'Normales'], ['baja', 'Baja prioridad']];
+  const tarjeta = h('section', { class: 'tarjeta' },
+    h('h2', null, 'Tareas pendientes', h('span', { class: 'suave' }, `${abiertas.length}`)),
+    h('div', { class: 'nuevo' }, campo, prio, h('button', { class: 'btn primario', type: 'button', onclick: anadir }, 'Añadir')),
+    !abiertas.length ? h('p', { class: 'vacio' }, 'No tienes tareas pendientes.') : null,
+    grupos.map(([clave, nombre]) => {
+      const l = abiertas.filter((t) => (t.prioridad || 'normal') === clave);
+      return l.length ? [h('div', { class: 'grupo-cab' }, nombre), l.map(filaTarea)] : null;
+    }),
+    hechas.length
+      ? h('details', { open: estado.verHechas ? true : null, ontoggle: (e) => { estado.verHechas = e.target.open; } },
+        h('summary', null, `Terminadas (${hechas.length})`),
+        hechas.slice(0, 30).map((t) =>
+          h('div', { class: 'fila hechas' },
+            h('div', { class: 'cuerpo' }, h('div', { class: 'titulo' }, t.titulo),
+              h('div', { class: 'acciones' },
+                h('button', { class: 'btn pequeno', type: 'button', onclick: () => almacen.guardar('tareas', t.id, { hecha: false, completada: '' }) }, 'Recuperar'),
+                h('button', { class: 'btn pequeno peligro', type: 'button', onclick: async () => { if (await confirmar(`¿Eliminar para siempre «${t.titulo.slice(0, 60)}»?`, 'Sí, eliminar')) almacen.borrar('tareas', t.id); } }, 'Eliminar'))))))
+      : null);
+  const salida = [tarjeta];
+  if (!estado.tareas.length) {
+    salida.unshift(h('div', { class: 'banda' }, h('span', null, 'Todavía no hay tareas. ¿Importo las 9 que tenías en el panel de Claude?'),
+      h('button', { class: 'btn pequeno primario', type: 'button', onclick: importarTareasIniciales }, 'Importar')));
+  }
+  return salida;
+}
+
+// ---------- agenda ----------
+function bandaConectar() {
+  if (estado.conectado || estado.modo === 'demo') return null;
+  return h('div', { class: 'banda' },
+    h('span', null, 'Conecta Google para ver tus citas y tu correo (dura 1 hora).'),
+    h('button', { class: 'btn pequeno primario', type: 'button', onclick: conectarGoogle }, 'Conectar'));
+}
+
+function filaEvento(e, conBorrar) {
+  return h('div', { class: 'fila' },
+    h('div', { class: `franja ${claseColor(e.color)}` }),
+    h('div', { class: 'hora' }, e.todoElDia ? 'Día' : horaDe(e.inicio)),
+    h('div', { class: 'cuerpo' },
+      h('div', { class: 'titulo' }, e.titulo),
+      h('div', { class: 'meta' }, e.todoElDia ? 'Todo el día' : `${horaDe(e.inicio)} – ${horaDe(e.fin)}`, e.lugar ? ` · ${e.lugar}` : ''),
+      conBorrar
+        ? h('div', { class: 'acciones' },
+          h('button', { class: 'btn pequeno peligro', type: 'button', onclick: () => borrarCita(e) }, 'Borrar'))
+        : null));
+}
+
+async function borrarCita(e) {
+  if (!(await confirmar(`¿Borrar la cita «${e.titulo}» de Google Calendar?`))) return;
+  try {
+    await estado.cuentas.borrarEvento(e.id);
+    estado.eventos = estado.eventos.filter((x) => x.id !== e.id);
+    repintar();
+    aviso('Cita borrada');
+  } catch (err) {
+    aviso(`No se pudo borrar: ${err.message}`);
+  }
+}
+
+function eventosDelDia(fechaIso) {
+  return estado.eventos.filter((e) => iso(e.inicio) === fechaIso || (e.todoElDia && iso(e.inicio) <= fechaIso && iso(e.fin) > fechaIso));
+}
+
+function nuevaCita(pre = {}) {
+  if (!estado.conectado && estado.modo !== 'demo') {
+    aviso('Primero conecta Google.');
+    return;
+  }
+  const titulo = h('input', { type: 'text', value: pre.titulo || '', placeholder: 'Qué cita es' });
+  const fecha = h('input', { type: 'date', value: pre.fecha || hoyIso() });
+  const ini = h('input', { type: 'time', value: pre.horaIni || '' });
+  const fin = h('input', { type: 'time', value: pre.horaFin || '' });
+  const tipo = h('select', null,
+    h('option', { value: 'auto' }, 'Color automático'),
+    h('option', { value: 'medico' }, 'Médico (verde)'),
+    h('option', { value: 'trabajo' }, 'Trabajo (amarillo)'),
+    h('option', { value: 'social' }, 'Social (morado)'),
+    h('option', { value: 'ninguno' }, 'Sin color'));
+  const avisos = h('select', null,
+    h('option', { value: 'norm' }, 'Avisos normales de Google'),
+    h('option', { value: '15' }, '15 minutos antes'),
+    h('option', { value: '60' }, '1 hora antes'),
+    h('option', { value: '3' }, '3 avisos: 1 día, 2 h y 1 h antes'));
+  if (pre.avisos && pre.avisos.length) avisos.value = pre.avisos.length >= 3 ? '3' : String(pre.avisos[0]) === '60' ? '60' : '15';
+  const contenido = h('div', null,
+    h('label', { class: 'campo' }, 'Cita'), titulo,
+    h('div', { class: 'dos-col' },
+      h('div', null, h('label', { class: 'campo' }, 'Día'), fecha),
+      h('div', null, h('label', { class: 'campo' }, 'Color'), tipo)),
+    h('div', { class: 'dos-col' },
+      h('div', null, h('label', { class: 'campo' }, 'Hora de inicio (vacío = todo el día)'), ini),
+      h('div', null, h('label', { class: 'campo' }, 'Hora de fin (vacío = 1 hora)'), fin)),
+    h('label', { class: 'campo' }, 'Avisos'), avisos);
+  ventana('Nueva cita', contenido, [
+    { texto: 'Cancelar' },
+    {
+      texto: 'Crear cita',
+      clase: 'primario',
+      fn: async () => {
+        if (!titulo.value.trim() || !fecha.value) {
+          titulo.focus();
+          return false;
+        }
+        const color = tipo.value === 'auto' ? colorPorTexto(titulo.value).id : tipo.value === 'ninguno' ? null : COLORES[tipo.value];
+        const lista = avisos.value === '3' ? [1440, 120, 60] : avisos.value === 'norm' ? [] : [Number(avisos.value)];
+        await crearCita({ titulo: titulo.value.trim(), fecha: fecha.value, horaIni: ini.value || null, horaFin: fin.value || null, color, avisos: lista });
+      },
+    },
+  ]);
+}
+
+async function crearCita(datos) {
+  try {
+    const e = await estado.cuentas.crearEvento(datos);
+    estado.eventos = [...estado.eventos, e].sort((a, b) => a.inicio - b.inicio);
+    repintar();
+    aviso(`Cita creada: ${datos.titulo} · ${etiquetaDia(datos.fecha).toLowerCase()}${datos.horaIni ? ' a las ' + datos.horaIni : ''}`, {
+      texto: 'Deshacer',
+      fn: async () => {
+        await estado.cuentas.borrarEvento(e.id);
+        estado.eventos = estado.eventos.filter((x) => x.id !== e.id);
+        repintar();
+      },
+    });
+    return e;
+  } catch (err) {
+    if (err.codigo === 'token') estado.conectado = false;
+    aviso(`No se pudo crear la cita: ${err.message}`);
+    repintar();
+  }
+}
+
+function vistaAgenda() {
+  const dias = [];
+  for (let i = 0; i < 15; i++) dias.push(iso(sumarDias(new Date(), i)));
+  const con = dias.map((d) => [d, eventosDelDia(d)]).filter(([, l]) => l.length);
+  return [
+    bandaConectar(),
+    h('section', { class: 'tarjeta' },
+      h('h2', null, 'Próximos 15 días', h('button', { class: 'btn pequeno primario', type: 'button', onclick: () => nuevaCita() }, '+ Cita')),
+      estado.errorCal ? h('p', { class: 'error' }, estado.errorCal) : null,
+      !con.length ? h('p', { class: 'vacio' }, estado.conectado || estado.modo === 'demo' ? 'No tienes citas en estos días.' : 'Conecta Google para ver tu calendario.') : null,
+      con.map(([d, l]) => [h('div', { class: 'dia' }, etiquetaDia(d)), l.map((e) => filaEvento(e, true))])),
+  ];
+}
+
+// ---------- correo ----------
+function convertirEnTarea(c, sug) {
+  const t = { titulo: sug.titulo, prioridad: sug.prioridad || 'normal', origen: `Correo de ${c.de}, ${horaRelativa(c.fecha)}` };
+  guardarTarea(t).then(() => {
+    descartar(c.id);
+    repintar();
+    aviso('Tarea añadida desde el correo');
+  });
+}
+
+function filaCorreo(c) {
+  const sug = descartados().has(c.id) ? null : analizarCorreo(c);
+  return h('div', { class: `fila ${c.noLeido ? 'nolei' : 'leido'}` },
+    h('div', { class: 'cuerpo' },
+      h('div', { class: 'meta' }, h('span', { class: 'de' }, c.de), ` · ${horaRelativa(c.fecha)}`),
+      h('div', { class: 'titulo' }, c.asunto),
+      h('div', { class: 'meta' }, c.resumen.slice(0, 140)),
+      sug
+        ? h('div', { class: 'sugerencia' },
+          sug.tipo === 'cita' ? 'Parece una cita. ' : 'Parece una tarea. ',
+          sug.tipo === 'cita'
+            ? h('button', { class: 'btn pequeno primario', type: 'button', onclick: () => nuevaCita({ titulo: sug.titulo, fecha: sug.orden.fecha, horaIni: sug.orden.horaIni, horaFin: sug.orden.horaFin }) }, 'Crear cita')
+            : h('button', { class: 'btn pequeno primario', type: 'button', onclick: () => convertirEnTarea(c, sug) }, 'Añadir como tarea'),
+          ' ',
+          h('button', { class: 'btn pequeno', type: 'button', onclick: () => { descartar(c.id); repintar(); } }, 'Descartar'))
+        : null,
+      c.enlace && c.enlace !== '#' ? h('div', { class: 'acciones' }, h('a', { class: 'enlace', href: c.enlace, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir en Gmail')) : null));
+}
+
+function vistaCorreo() {
+  return [
+    bandaConectar(),
+    h('section', { class: 'tarjeta' },
+      h('h2', null, `Gmail · ${estado.noLeidos} sin leer`, h('button', { class: 'btn pequeno', type: 'button', onclick: () => cargarGoogle() }, estado.cargando ? 'Actualizando…' : 'Actualizar')),
+      estado.errorCorreo ? h('p', { class: 'error' }, estado.errorCorreo) : null,
+      !estado.correos.length ? h('p', { class: 'vacio' }, estado.conectado || estado.modo === 'demo' ? 'No hay correos.' : 'Conecta Google para ver tu correo.') : null,
+      estado.correos.map(filaCorreo)),
+    h('section', { class: 'tarjeta' },
+      h('h2', null, 'Outlook de Tecnotac'),
+      h('p', { class: 'suave' }, 'Pendiente de conectar: necesita que el administrador registre la app en Microsoft. Mientras tanto, el asistente de Claude sigue leyendo ese correo.')),
+  ];
+}
+
+// ---------- resumen ----------
+function vistaResumen() {
+  const hoy = hoyIso();
+  const manana = iso(sumarDias(new Date(), 1));
+  const eventosHoy = eventosDelDia(hoy);
+  const eventosManana = eventosDelDia(manana);
+  const sugerencias = estado.correos.filter((c) => c.noLeido && !descartados().has(c.id) && analizarCorreo(c)).length;
+  const lineas = resumenDia({
+    eventosHoy, eventosManana, tareas: estado.tareas, noLeidos: estado.noLeidos, sugerencias,
+    googleConectado: estado.conectado || estado.modo === 'demo',
+  });
+  const prioridades = tareasAbiertas().filter((t) => t.prioridad === 'alta' || (t.fecha && t.fecha <= hoy)).slice(0, 6);
+  const sinLeer = estado.correos.filter((c) => c.noLeido).slice(0, 4);
+  return [
+    bandaConectar(),
+    h('section', { class: 'tarjeta destacada briefing' }, lineas.map((l) => h('p', null, l))),
+    h('div', { class: 'rejilla dos' },
+      h('section', { class: 'tarjeta' },
+        h('h2', null, 'Agenda', h('button', { class: 'btn pequeno', type: 'button', onclick: () => cambiarPestana('agenda') }, 'Ver todo')),
+        estado.errorCal ? h('p', { class: 'error' }, estado.errorCal) : null,
+        !eventosHoy.length && !eventosManana.length ? h('p', { class: 'vacio' }, 'Sin citas hoy ni mañana.') : null,
+        eventosHoy.length ? [h('div', { class: 'dia' }, 'Hoy'), eventosHoy.map((e) => filaEvento(e, false))] : null,
+        eventosManana.length ? [h('div', { class: 'dia' }, 'Mañana'), eventosManana.map((e) => filaEvento(e, false))] : null),
+      h('section', { class: 'tarjeta' },
+        h('h2', null, 'Prioridades', h('button', { class: 'btn pequeno', type: 'button', onclick: () => cambiarPestana('tareas') }, 'Ver todas')),
+        prioridades.length ? prioridades.map(filaTarea) : h('p', { class: 'vacio' }, 'Nada urgente.'))),
+    h('section', { class: 'tarjeta' },
+      h('h2', null, `Correos sin leer · ${estado.noLeidos}`, h('button', { class: 'btn pequeno', type: 'button', onclick: () => cambiarPestana('correo') }, 'Abrir')),
+      estado.errorCorreo ? h('p', { class: 'error' }, estado.errorCorreo) : null,
+      sinLeer.length ? sinLeer.map(filaCorreo) : h('p', { class: 'vacio' }, estado.conectado || estado.modo === 'demo' ? 'Nada sin leer.' : 'Sin conexión con Gmail.')),
+  ];
+}
+
+// ---------- diario ----------
+function vistaDiario() {
+  const hoy = hoyIso();
+  const hoyDoc = estado.diario.find((d) => d.id === hoy) || {};
+  const bien = h('textarea', { placeholder: '¿Qué ha ido bien hoy?' }, hoyDoc.bien || '');
+  const mal = h('textarea', { placeholder: '¿Qué no ha ido bien?' }, hoyDoc.mal || '');
+  const mejorar = h('textarea', { placeholder: '¿Qué mejoro mañana?' }, hoyDoc.mejorar || '');
+  let nota = hoyDoc.valor || 0;
+  const estrellas = h('div', { class: 'estrellas' });
+  const pintarEstrellas = () => {
+    vaciar(estrellas);
+    for (let i = 1; i <= 5; i++) estrellas.append(h('button', { type: 'button', class: i <= nota ? 'on' : '', 'aria-label': `${i} de 5`, onclick: () => { nota = i; pintarEstrellas(); } }, '★'));
+  };
+  pintarEstrellas();
+  const guardarDia = async () => {
+    await almacen.guardar('diario', hoy, { fecha: hoy, bien: bien.value.trim(), mal: mal.value.trim(), mejorar: mejorar.value.trim(), valor: nota });
+    aviso('Diario guardado');
+  };
+  const ultimos = estado.diario.filter((d) => d.id !== hoy).sort((a, b) => b.id.localeCompare(a.id)).slice(0, 14);
+  const semana = estado.diario.filter((d) => d.valor && d.id >= iso(sumarDias(new Date(), -6)));
+  const media = semana.length ? (semana.reduce((s, d) => s + d.valor, 0) / semana.length).toFixed(1) : null;
+  const notas = [...estado.notas].sort((a, b) => (b.creada || '').localeCompare(a.creada || ''));
+  return [
+    h('section', { class: 'tarjeta' },
+      h('h2', null, 'Diario de hoy', h('span', { class: 'suave' }, fechaLarga(new Date()))),
+      h('label', { class: 'campo' }, 'Cómo ha ido el día'), estrellas,
+      h('label', { class: 'campo' }, 'Qué ha ido bien'), bien,
+      h('label', { class: 'campo' }, 'Qué no'), mal,
+      h('label', { class: 'campo' }, 'Qué mejorar mañana'), mejorar,
+      h('div', { class: 'ventana-pie' }, h('button', { class: 'btn primario', type: 'button', onclick: guardarDia }, 'Guardar'))),
+    h('section', { class: 'tarjeta' },
+      h('h2', null, 'Últimos días', media ? h('span', { class: 'suave' }, `Media de la semana: ${media} / 5 (${semana.length} días)`) : null),
+      ultimos.length
+        ? ultimos.map((d) => h('div', { class: 'fila' }, h('div', { class: 'cuerpo' },
+          h('div', { class: 'titulo' }, `${etiquetaDia(d.id)} ${d.valor ? '· ' + '★'.repeat(d.valor) : ''}`),
+          d.bien ? h('div', { class: 'meta diario-nota' }, `Bien: ${d.bien}`) : null,
+          d.mal ? h('div', { class: 'meta diario-nota' }, `No: ${d.mal}`) : null,
+          d.mejorar ? h('div', { class: 'meta diario-nota' }, `Mejorar: ${d.mejorar}`) : null)))
+        : h('p', { class: 'vacio' }, 'Aún no hay días anteriores.')),
+    h('section', { class: 'tarjeta' },
+      h('h2', null, 'Notas rápidas', h('span', { class: 'suave' }, 'Escribe «nota taller: …» en la caja de órdenes')),
+      notas.length
+        ? notas.slice(0, 30).map((n) => h('div', { class: 'fila' }, h('div', { class: 'cuerpo' },
+          h('div', { class: 'meta' }, `${n.tema ? n.tema + ' · ' : ''}${(n.creada || '').slice(0, 10)}`),
+          h('div', { class: 'diario-nota' }, n.texto),
+          h('div', { class: 'acciones' }, h('button', { class: 'btn pequeno peligro', type: 'button', onclick: async () => { if (await confirmar('¿Borrar esta nota?')) almacen.borrar('notas', n.id); } }, 'Borrar')))))
+        : h('p', { class: 'vacio' }, 'Sin notas.')),
+  ];
+}
+
+// ---------- órdenes ----------
+async function ejecutarOrden(texto) {
+  const o = parseOrden(texto);
+  if (o.tipo === 'tarea') {
+    if (!o.titulo) return aviso('No he entendido la tarea.');
+    const id = await guardarTarea({ titulo: o.titulo, prioridad: o.prioridad, fecha: o.fecha, hora: o.horaIni || '' });
+    aviso(`Tarea creada: ${o.titulo}${o.fecha ? ' · ' + etiquetaDia(o.fecha).toLowerCase() : ''}`, { texto: 'Deshacer', fn: () => almacen.borrar('tareas', id) });
+  } else if (o.tipo === 'cita') {
+    if (!o.titulo) return aviso('No he entendido qué cita crear.');
+    if (!estado.conectado && estado.modo !== 'demo') return aviso('Para crear citas, conecta Google primero.');
+    await crearCita({ titulo: o.titulo, fecha: o.fecha, horaIni: o.horaIni, horaFin: o.horaFin, color: o.color, avisos: o.avisos });
+  } else if (o.tipo === 'nota') {
+    const id = almacen.nuevoId();
+    await almacen.guardar('notas', id, { tema: o.tema, texto: o.texto, creada: new Date().toISOString() });
+    aviso(`Nota guardada${o.tema ? ' en ' + o.tema : ''}`, { texto: 'Deshacer', fn: () => almacen.borrar('notas', id) });
+  } else if (o.tipo === 'completar') {
+    const l = tareasAbiertas().filter((t) => coincide(t.titulo, o.busca));
+    if (l.length === 1) marcarHecha(l[0]);
+    else aviso(l.length ? `Hay varias: ${l.slice(0, 3).map((t) => t.titulo.slice(0, 30)).join(' / ')}. Sé más concreto.` : 'No encuentro esa tarea.');
+  } else if (o.tipo === 'borrar') {
+    const buscaCita = o.objeto && /cita|reunion|evento/.test(o.objeto);
+    const tareas = !buscaCita && o.objeto !== 'nota' ? tareasAbiertas().filter((t) => coincide(t.titulo, o.busca)) : [];
+    const citas = o.objeto !== 'tarea' && o.objeto !== 'nota' ? estado.eventos.filter((e) => coincide(e.titulo, o.busca)) : [];
+    const notas = o.objeto === 'nota' ? estado.notas.filter((n) => coincide(n.texto, o.busca)) : [];
+    const total = tareas.length + citas.length + notas.length;
+    if (total === 0) aviso('No encuentro nada con ese nombre.');
+    else if (total > 1) aviso('Hay varias coincidencias. Sé más concreto.');
+    else if (tareas.length) marcarHecha(tareas[0]);
+    else if (citas.length) await borrarCita(citas[0]);
+    else if (await confirmar('¿Borrar esa nota?')) almacen.borrar('notas', notas[0].id);
+  }
+}
+
+function configurarOrden() {
+  $('orden').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const campo = $('orden-texto');
+    const texto = campo.value.trim();
+    if (!texto) return;
+    campo.value = '';
+    try {
+      await ejecutarOrden(texto);
+    } catch (err) {
+      console.error(err);
+      aviso(`No he podido hacerlo: ${err.message}`);
+    }
+  });
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const mic = $('orden-mic');
+  if (!Rec) {
+    mic.hidden = true;
+    return;
+  }
+  let rec = null;
+  mic.addEventListener('click', () => {
+    if (rec) {
+      rec.stop();
+      return;
+    }
+    rec = new Rec();
+    rec.lang = 'es-ES';
+    rec.interimResults = false;
+    rec.onresult = (ev) => {
+      $('orden-texto').value = ev.results[0][0].transcript;
+      $('orden').requestSubmit();
+    };
+    rec.onend = () => {
+      mic.classList.remove('grabando');
+      rec = null;
+    };
+    rec.onerror = () => aviso('No he podido escucharte. Revisa el permiso del micrófono.');
+    mic.classList.add('grabando');
+    rec.start();
+  });
+}
+
+// ---------- Google ----------
+async function conectarGoogle() {
+  try {
+    await google.entrar();
+    estado.conectado = true;
+    aviso('Google conectado');
+    await cargarGoogle();
+  } catch (err) {
+    if (err.code === 'auth/popup-blocked') aviso('El navegador bloqueó la ventana. Permite las ventanas emergentes y vuelve a pulsar.');
+    else if (err.code !== 'auth/popup-closed-by-user' && err.code !== 'auth/cancelled-popup-request') aviso(`No se pudo conectar: ${err.message}`);
+  }
+}
+
+async function cargarGoogle() {
+  if (!estado.cuentas) return;
+  if (!estado.cuentas.hayToken()) {
+    estado.conectado = false;
+    repintar();
+    return;
+  }
+  estado.cargando = true;
+  repintar();
+  const desde = new Date();
+  desde.setHours(0, 0, 0, 0);
+  const hasta = sumarDias(desde, 15);
+  const [ev, co] = await Promise.allSettled([estado.cuentas.eventos(desde, hasta), estado.cuentas.correos(15)]);
+  estado.conectado = true;
+  estado.errorCal = '';
+  estado.errorCorreo = '';
+  const caducado = [ev, co].some((r) => r.status === 'rejected' && r.reason?.codigo === 'token');
+  if (caducado) estado.conectado = false;
+  if (ev.status === 'fulfilled') estado.eventos = ev.value;
+  else if (!caducado) estado.errorCal = `Google Calendar: ${ev.reason.message}`;
+  if (co.status === 'fulfilled') {
+    estado.correos = co.value.lista;
+    estado.noLeidos = co.value.noLeidos;
+  } else if (!caducado) estado.errorCorreo = `Gmail: ${co.reason.message}`;
+  estado.cargando = false;
+  repintar();
+}
+
+// ---------- avisos de citas ----------
+function vigilarCitas() {
+  const avisadas = new Set(JSON.parse(sessionStorage.getItem('pv_avisadas') || '[]'));
+  setInterval(() => {
+    const ahora = Date.now();
+    estado.eventos.forEach((e) => {
+      if (e.todoElDia || avisadas.has(e.id)) return;
+      const falta = e.inicio.getTime() - ahora;
+      if (falta > 0 && falta <= 15 * 60000) {
+        avisadas.add(e.id);
+        sessionStorage.setItem('pv_avisadas', JSON.stringify([...avisadas]));
+        const texto = `En ${Math.max(1, Math.round(falta / 60000))} min: ${e.titulo}`;
+        aviso(texto);
+        if ('Notification' in window && Notification.permission === 'granted') new Notification('Panel de vida', { body: texto, icon: 'icons/icon-192.png' });
+      }
+    });
+  }, 30000);
+}
+
+// ---------- ajustes ----------
+function abrirAjustes() {
+  const nube = estado.modo === 'nube';
+  const contenido = h('div', null,
+    h('p', { class: 'suave' }, nube ? `Sesión: ${estado.usuario?.email}` : 'Modo demo: los datos son de ejemplo y se quedan en este dispositivo.'),
+    h('div', { class: 'acciones', style: 'display:grid;gap:8px;margin-top:12px' },
+      nube ? h('button', { class: 'btn', type: 'button', onclick: () => { conectarGoogle(); } }, 'Volver a conectar Google') : null,
+      'Notification' in window ? h('button', { class: 'btn', type: 'button', onclick: async () => { const r = await Notification.requestPermission(); aviso(r === 'granted' ? 'Avisos activados' : 'Avisos no permitidos'); } }, 'Activar avisos de citas (15 min antes)') : null,
+      h('button', { class: 'btn', type: 'button', onclick: importarTareasIniciales }, 'Importar las 9 tareas iniciales'),
+      h('button', { class: 'btn', type: 'button', onclick: () => location.reload() }, 'Recargar la app')),
+    h('p', { class: 'suave', style: 'margin-top:14px' }, 'Los avisos solo funcionan con la app abierta o en segundo plano.'));
+  ventana('Ajustes', contenido, [
+    {
+      texto: nube ? 'Cerrar sesión' : 'Salir del modo demo',
+      clase: 'peligro',
+      fn: async () => {
+        if (nube) await google.salir();
+        else {
+          localStorage.removeItem('pv_demo');
+          location.href = location.pathname;
+        }
+      },
+    },
+    { texto: 'Cerrar' },
+  ]);
+}
+
+// ---------- arranque ----------
+function mostrarEntrada(error) {
+  $('cargando').hidden = true;
+  $('app').hidden = true;
+  $('entrada').hidden = false;
+  const e = $('entrada-error');
+  e.hidden = !error;
+  e.textContent = error || '';
+}
+
+function mostrarApp() {
+  $('cargando').hidden = true;
+  $('entrada').hidden = true;
+  $('app').hidden = false;
+  $('fecha-hoy').textContent = fechaLarga(new Date());
+}
+
+function suscribirTodo() {
+  estado.cancelar.forEach((f) => f());
+  estado.cancelar = [
+    almacen.suscribir('tareas', (l) => { estado.tareas = l; repintar(); }),
+    almacen.suscribir('diario', (l) => { estado.diario = l; repintar(); }),
+    almacen.suscribir('notas', (l) => { estado.notas = l; repintar(); }),
+  ];
+}
+
+let sesionIniciada = null;
+async function iniciarNube(user) {
+  if (sesionIniciada === user.uid) return;
+  sesionIniciada = user.uid;
+  estado.modo = 'nube';
+  estado.usuario = user;
+  estado.cuentas = google;
+  almacen.usarNube(user.uid);
+  mostrarApp();
+  suscribirTodo();
+  estado.conectado = google.hayToken();
+  repintar();
+  cargarGoogle();
+}
+
+function iniciarDemo() {
+  localStorage.setItem('pv_demo', '1');
+  estado.modo = 'demo';
+  estado.cuentas = demo;
+  estado.conectado = true;
+  almacen.usarLocal();
+  if (!localStorage.getItem('pv_demo_sembrado')) {
+    localStorage.setItem('pv_demo_sembrado', '1');
+    const obj = {};
+    TAREAS_INICIALES.forEach(({ id, ...d }) => (obj[id] = d));
+    localStorage.setItem('pv_tareas', JSON.stringify(obj));
+  }
+  mostrarApp();
+  suscribirTodo();
+  cargarGoogle();
+}
+
+async function arrancar() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  configurarOrden();
+  $('btn-ajustes').addEventListener('click', abrirAjustes);
+  $('btn-demo').addEventListener('click', iniciarDemo);
+  $('btn-entrar').addEventListener('click', async () => {
+    try {
+      await google.entrar();
+    } catch (err) {
+      if (err.code === 'auth/popup-blocked') mostrarEntrada('El navegador bloqueó la ventana de Google. Permite las ventanas emergentes y vuelve a probar.');
+      else if (err.code !== 'auth/popup-closed-by-user' && err.code !== 'auth/cancelled-popup-request') mostrarEntrada(`No se pudo entrar: ${err.message}`);
+    }
+  });
+  const red = () => ($('estado-red').hidden = navigator.onLine);
+  window.addEventListener('online', red);
+  window.addEventListener('offline', red);
+  red();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && estado.cuentas) cargarGoogle();
+  });
+  setInterval(() => estado.cuentas && !document.hidden && cargarGoogle(), 5 * 60000);
+  vigilarCitas();
+
+  if (new URLSearchParams(location.search).has('demo') || localStorage.getItem('pv_demo') === '1') {
+    iniciarDemo();
+    return;
+  }
+  try {
+    await google.alCambiarSesion(async (user) => {
+      if (user && google.emailPermitido(user)) {
+        iniciarNube(user);
+      } else if (user) {
+        await google.salir();
+        mostrarEntrada('Esta app es privada: solo puede entrar la cuenta de Pedro.');
+      } else {
+        sesionIniciada = null;
+        estado.cancelar.forEach((f) => f());
+        estado.cancelar = [];
+        estado.cuentas = null;
+        mostrarEntrada('');
+      }
+    });
+  } catch (err) {
+    console.error(err);
+    mostrarEntrada('No se ha podido cargar. Comprueba la conexión y recarga.');
+  }
+}
+
+arrancar();
