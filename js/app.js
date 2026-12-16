@@ -566,33 +566,97 @@ function configurarOrden() {
       aviso(`No he podido hacerlo: ${err.message}`);
     }
   });
+  configurarDictado();
+}
+
+// Dictado: se pulsa una vez para empezar y otra para parar. Mientras tanto se queda
+// escuchando y el texto va apareciendo en la caja, para poder repasarlo antes de enviar.
+function configurarDictado() {
   const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
   const mic = $('orden-mic');
+  const campo = $('orden-texto');
   if (!Rec) {
     mic.hidden = true;
     return;
   }
   let rec = null;
+  let escuchando = false;
+  let base = '';
+  let inicio = 0;
+  const LIMITE = 5 * 60000; // deja de escuchar sola a los 5 minutos
+
+  const apagar = () => {
+    escuchando = false;
+    rec = null;
+    mic.classList.remove('grabando');
+    mic.textContent = '🎙';
+    mic.setAttribute('aria-label', 'Dictar');
+    if (campo.value.trim()) campo.focus();
+  };
+
+  const crear = () => {
+    const r = new Rec();
+    r.lang = 'es-ES';
+    r.continuous = true;
+    r.interimResults = true;
+    r.onresult = (ev) => {
+      let interino = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const trozo = ev.results[i][0].transcript;
+        if (ev.results[i].isFinal) base += trozo + ' ';
+        else interino += trozo;
+      }
+      campo.value = (base + interino).replace(/\s+/g, ' ').trimStart();
+    };
+    r.onerror = (ev) => {
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+        escuchando = false;
+        aviso('No tengo permiso para usar el micrófono. Actívalo en los ajustes del navegador.');
+      } else if (ev.error === 'audio-capture') {
+        escuchando = false;
+        aviso('No encuentro ningún micrófono.');
+      }
+      // Los demás errores («no-speech», cortes de red) no paran el dictado: se reintenta.
+    };
+    // El navegador corta solo al callar unos segundos: mientras no se pulse parar, se reanuda.
+    r.onend = () => {
+      if (escuchando && Date.now() - inicio < LIMITE) setTimeout(() => escuchando && crear(), 250);
+      else apagar();
+    };
+    rec = r;
+    try {
+      r.start();
+    } catch {
+      apagar();
+    }
+  };
+
+  const parar = () => {
+    if (!escuchando) return;
+    escuchando = false;
+    try {
+      if (rec) rec.stop();
+      else apagar();
+    } catch {
+      apagar();
+    }
+  };
+
   mic.addEventListener('click', () => {
-    if (rec) {
-      rec.stop();
+    if (escuchando) {
+      parar();
       return;
     }
-    rec = new Rec();
-    rec.lang = 'es-ES';
-    rec.interimResults = false;
-    rec.onresult = (ev) => {
-      $('orden-texto').value = ev.results[0][0].transcript;
-      $('orden').requestSubmit();
-    };
-    rec.onend = () => {
-      mic.classList.remove('grabando');
-      rec = null;
-    };
-    rec.onerror = () => aviso('No he podido escucharte. Revisa el permiso del micrófono.');
+    base = campo.value.trim() ? campo.value.trim() + ' ' : '';
+    escuchando = true;
+    inicio = Date.now();
     mic.classList.add('grabando');
-    rec.start();
+    mic.textContent = '⏹';
+    mic.setAttribute('aria-label', 'Parar de dictar');
+    crear();
   });
+
+  $('orden').addEventListener('submit', parar);
 }
 
 // ---------- Google ----------
