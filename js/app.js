@@ -557,7 +557,8 @@ function configurarOrden() {
 // ---------- Google ----------
 async function conectarGoogle() {
   try {
-    await google.entrar();
+    const u = await google.entrar();
+    if (!u) return; // se está entrando por redirección: la página se recarga
     estado.conectado = true;
     aviso('Google conectado');
     await cargarGoogle();
@@ -727,6 +728,7 @@ async function arrancar() {
     return;
   }
   try {
+    await google.recogerRedireccion();
     await google.alCambiarSesion(async (user) => {
       if (user && google.emailPermitido(user)) {
         iniciarNube(user);

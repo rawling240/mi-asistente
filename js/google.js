@@ -24,15 +24,49 @@ export async function alCambiarSesion(cb) {
   return Auth.onAuthStateChanged(auth, (user) => cb(user));
 }
 
-export async function entrar() {
-  const { auth, Auth } = await cargarFirebase();
+// En el móvil o en la app instalada la ventana emergente a veces no se puede abrir:
+// en ese caso se entra redirigiendo la propia página a Google.
+const ERRORES_REDIRECCION = ['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment', 'auth/web-storage-unsupported', 'auth/popup-closed-by-user'];
+
+function proveedorGoogle(Auth) {
   const proveedor = new Auth.GoogleAuthProvider();
   SCOPES.forEach((s) => proveedor.addScope(s));
   proveedor.setCustomParameters({ login_hint: EMAIL_PERMITIDO, prompt: 'select_account' });
-  const res = await Auth.signInWithPopup(auth, proveedor);
-  const cred = Auth.GoogleAuthProvider.credentialFromResult(res);
-  if (cred && cred.accessToken) guardarToken(cred.accessToken);
-  return res.user;
+  return proveedor;
+}
+
+// Devuelve el usuario, o null si ha empezado una redirección (la página se recarga).
+export async function entrar() {
+  const { auth, Auth } = await cargarFirebase();
+  const proveedor = proveedorGoogle(Auth);
+  try {
+    const res = await Auth.signInWithPopup(auth, proveedor);
+    const cred = Auth.GoogleAuthProvider.credentialFromResult(res);
+    if (cred && cred.accessToken) guardarToken(cred.accessToken);
+    return res.user;
+  } catch (err) {
+    if (ERRORES_REDIRECCION.includes(err.code)) {
+      await Auth.signInWithRedirect(auth, proveedor);
+      return null;
+    }
+    throw err;
+  }
+}
+
+// Al arrancar, recoge el permiso cuando se ha entrado por redirección.
+export async function recogerRedireccion() {
+  try {
+    const { auth, Auth } = await cargarFirebase();
+    const res = await Auth.getRedirectResult(auth);
+    if (res) {
+      const cred = Auth.GoogleAuthProvider.credentialFromResult(res);
+      if (cred && cred.accessToken) guardarToken(cred.accessToken);
+      return res.user;
+    }
+  } catch (err) {
+    console.error('Entrada por redirección', err);
+  }
+  return null;
 }
 
 export async function salir() {
