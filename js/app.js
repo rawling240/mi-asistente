@@ -26,6 +26,7 @@ const estado = {
   borrandoId: null,
   verHechas: false,
   filtroCorreo: localStorage.getItem('pv_filtro_correo') !== 'todo',
+  ocultos: [],
   cancelar: [],
   repintarPendiente: false,
 };
@@ -363,6 +364,27 @@ function convertirEnTarea(c, sug) {
   });
 }
 
+// Remitentes que el usuario ha decidido no ver (se guardan en la nube y valen en todos los dispositivos).
+const dominioDe = (email) => (email || '').toLowerCase().split('@')[1] || '';
+function estaOculto(email) {
+  const e = (email || '').toLowerCase();
+  const d = dominioDe(e);
+  return estado.ocultos.some(({ valor }) => {
+    const v = (valor || '').toLowerCase();
+    return v && (e === v || d === v || d.endsWith('.' + v));
+  });
+}
+const idOculto = (valor) => valor.toLowerCase().replace(/[^a-z0-9.@-]/g, '_');
+
+async function ocultarRemitente(c) {
+  const valor = dominioDe(c.deEmail) || c.deEmail;
+  const id = idOculto(valor);
+  await almacen.guardar('ocultos', id, { valor, nombre: c.de, creada: new Date().toISOString() });
+  aviso(`Ocultado: ${valor}`, { texto: 'Deshacer', fn: () => almacen.borrar('ocultos', id) });
+}
+
+const correosVisibles = () => (estado.filtroCorreo ? estado.correos.filter((c) => !estaOculto(c.deEmail)) : estado.correos);
+
 function filaCorreo(c) {
   const sug = descartados().has(c.id) ? null : analizarCorreo(c);
   return h('div', { class: `fila ${c.noLeido ? 'nolei' : 'leido'}` },
@@ -379,7 +401,9 @@ function filaCorreo(c) {
           ' ',
           h('button', { class: 'btn pequeno', type: 'button', onclick: () => { descartar(c.id); repintar(); } }, 'Descartar'))
         : null,
-      c.enlace && c.enlace !== '#' ? h('div', { class: 'acciones' }, h('a', { class: 'enlace', href: c.enlace, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir en Gmail')) : null));
+      h('div', { class: 'acciones' },
+        c.enlace && c.enlace !== '#' ? h('a', { class: 'enlace', href: c.enlace, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir en Gmail') : null,
+        h('button', { class: 'btn pequeno', type: 'button', title: `No volver a ver correos de ${dominioDe(c.deEmail)}`, onclick: () => ocultarRemitente(c) }, 'Ocultar remitente'))));
 }
 
 function cambiarFiltro(filtrar) {
@@ -403,8 +427,8 @@ function vistaCorreo() {
       h('h2', null, `Gmail · ${estado.noLeidos} sin leer`, estado.filtroCorreo ? h('span', { class: 'suave' }, 'Sin publicidad ni redes') : null),
       selectorFiltro(),
       estado.errorCorreo ? h('p', { class: 'error' }, estado.errorCorreo) : null,
-      !estado.correos.length ? h('p', { class: 'vacio' }, estado.conectado || estado.modo === 'demo' ? (estado.filtroCorreo ? 'No hay correos sin publicidad.' : 'No hay correos.') : 'Conecta Google para ver tu correo.') : null,
-      estado.correos.map(filaCorreo)),
+      !correosVisibles().length ? h('p', { class: 'vacio' }, estado.conectado || estado.modo === 'demo' ? (estado.filtroCorreo ? 'No hay correos sin publicidad.' : 'No hay correos.') : 'Conecta Google para ver tu correo.') : null,
+      correosVisibles().map(filaCorreo)),
     h('section', { class: 'tarjeta' },
       h('h2', null, 'Outlook de Tecnotac'),
       h('p', { class: 'suave' }, 'Pendiente de conectar: necesita que el administrador registre la app en Microsoft. Mientras tanto, el asistente de Claude sigue leyendo ese correo.')),
@@ -417,13 +441,13 @@ function vistaResumen() {
   const manana = iso(sumarDias(new Date(), 1));
   const eventosHoy = eventosDelDia(hoy);
   const eventosManana = eventosDelDia(manana);
-  const sugerencias = estado.correos.filter((c) => c.noLeido && !descartados().has(c.id) && analizarCorreo(c)).length;
+  const sugerencias = correosVisibles().filter((c) => c.noLeido && !descartados().has(c.id) && analizarCorreo(c)).length;
   const lineas = resumenDia({
     eventosHoy, eventosManana, tareas: estado.tareas, noLeidos: estado.noLeidos, sugerencias,
     googleConectado: estado.conectado || estado.modo === 'demo',
   });
   const prioridades = tareasAbiertas().filter((t) => t.prioridad === 'alta' || (t.fecha && t.fecha <= hoy)).slice(0, 6);
-  const sinLeer = estado.correos.filter((c) => c.noLeido).slice(0, 4);
+  const sinLeer = correosVisibles().filter((c) => c.noLeido).slice(0, 4);
   return [
     bandaConectar(),
     h('section', { class: 'tarjeta destacada briefing' }, lineas.map((l) => h('p', null, l))),
@@ -645,6 +669,16 @@ function abrirAjustes() {
       'Notification' in window ? h('button', { class: 'btn', type: 'button', onclick: async () => { const r = await Notification.requestPermission(); aviso(r === 'granted' ? 'Avisos activados' : 'Avisos no permitidos'); } }, 'Activar avisos de citas (15 min antes)') : null,
       h('button', { class: 'btn', type: 'button', onclick: importarTareasIniciales }, 'Importar las 9 tareas iniciales'),
       h('button', { class: 'btn', type: 'button', onclick: () => location.reload() }, 'Recargar la app')),
+    estado.ocultos.length
+      ? h('div', null,
+        h('label', { class: 'campo' }, `Remitentes ocultos (${estado.ocultos.length})`),
+        estado.ocultos.map((o) =>
+          h('div', { class: 'fila' },
+            h('div', { class: 'cuerpo' },
+              h('div', { class: 'titulo' }, o.valor),
+              o.nombre ? h('div', { class: 'meta' }, o.nombre) : null),
+            h('button', { class: 'btn pequeno', type: 'button', onclick: (e) => { almacen.borrar('ocultos', o.id); e.target.closest('.fila').remove(); } }, 'Volver a ver'))))
+      : null,
     h('p', { class: 'suave', style: 'margin-top:14px' }, 'Los avisos solo funcionan con la app abierta o en segundo plano.'));
   ventana('Ajustes', contenido, [
     {
@@ -685,6 +719,7 @@ function suscribirTodo() {
     almacen.suscribir('tareas', (l) => { estado.tareas = l; repintar(); }),
     almacen.suscribir('diario', (l) => { estado.diario = l; repintar(); }),
     almacen.suscribir('notas', (l) => { estado.notas = l; repintar(); }),
+    almacen.suscribir('ocultos', (l) => { estado.ocultos = l; repintar(); }),
   ];
 }
 
