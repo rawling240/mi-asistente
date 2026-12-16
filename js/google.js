@@ -1,7 +1,7 @@
 // Inicio de sesión con Google (Firebase Auth) y acceso a Google Calendar y Gmail.
 // El permiso de Google dura 1 hora: pasado ese tiempo la app muestra "Conectar".
 import { cargarFirebase } from './firebase.js';
-import { EMAIL_PERMITIDO, SCOPES, ZONA } from './config.js';
+import { EMAIL_PERMITIDO, SCOPES, ZONA, REMITENTES_SIEMPRE } from './config.js';
 import { pad, horaDe } from './util.js';
 
 const CLAVE_TOKEN = 'pv_gtoken';
@@ -185,14 +185,18 @@ function separarRemitente(texto) {
 }
 
 // Deja fuera lo que Gmail clasifica como publicidad, redes sociales y foros.
-// Las novedades (bancos, pedidos, avisos) sí se mantienen.
-export const FILTRO_UTIL = '-category:promotions -category:social -category:forums';
+// Las novedades (bancos, pedidos, avisos) sí se mantienen, y los remitentes
+// de REMITENTES_SIEMPRE pasan aunque Gmail los clasifique como publicidad.
+const SIN_PUBLI = '-category:promotions -category:social -category:forums';
+export const FILTRO_UTIL = REMITENTES_SIEMPRE.length
+  ? `(${SIN_PUBLI}) OR ${REMITENTES_SIEMPRE.map((d) => `from:${d}`).join(' OR ')}`
+  : SIN_PUBLI;
 
 export async function correos(cuantos = 15, filtrar = true) {
   const q = filtrar ? FILTRO_UTIL : '';
   const paramsLista = new URLSearchParams({ maxResults: String(cuantos), labelIds: 'INBOX' });
   if (q) paramsLista.set('q', q);
-  const paramsNoLeidos = new URLSearchParams({ maxResults: '1', q: `in:inbox is:unread ${q}`.trim() });
+  const paramsNoLeidos = new URLSearchParams({ maxResults: '1', q: q ? `in:inbox is:unread (${q})` : 'in:inbox is:unread' });
   const [etiqueta, lista] = await Promise.all([
     api(`${GMAIL}/messages?${paramsNoLeidos}`),
     api(`${GMAIL}/messages?${paramsLista}`),

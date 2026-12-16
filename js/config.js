@@ -20,5 +20,8 @@ export const SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
 ];
 
+// Remitentes que se ven siempre, aunque Gmail los meta en Promociones o Redes sociales.
+export const REMITENTES_SIEMPRE = ['linkedin.com', 'instagram.com', 'amazon.es', 'amazon.com'];
+
 // Colores de Google Calendar según el tipo de cita.
 export const COLORES = { medico: '10', trabajo: '5', social: '3' };

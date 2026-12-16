@@ -593,6 +593,8 @@ async function cargarGoogle() {
     return;
   }
   estado.cargando = true;
+  const boton = $('btn-actualizar');
+  if (boton) boton.classList.add('girando');
   repintar();
   const desde = new Date();
   desde.setHours(0, 0, 0, 0);
@@ -610,6 +612,7 @@ async function cargarGoogle() {
     estado.noLeidos = co.value.noLeidos;
   } else if (!caducado) estado.errorCorreo = `Gmail: ${co.reason.message}`;
   estado.cargando = false;
+  if (boton) boton.classList.remove('girando');
   repintar();
 }
 
@@ -721,6 +724,10 @@ async function arrancar() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
   configurarOrden();
   $('btn-ajustes').addEventListener('click', abrirAjustes);
+  $('btn-actualizar').addEventListener('click', () => {
+    if (estado.conectado || estado.modo === 'demo') cargarGoogle();
+    else conectarGoogle();
+  });
   $('btn-demo').addEventListener('click', iniciarDemo);
   $('btn-entrar').addEventListener('click', async () => {
     try {

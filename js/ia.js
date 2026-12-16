@@ -208,9 +208,11 @@ export function resumenDia({ ahora = new Date(), eventosHoy, eventosManana, tare
   const partes = [];
   if (altas.length) partes.push(`${altas.length} de máxima prioridad`);
   if (vencen.length) partes.push(`${vencen.length} que ${vencen.length === 1 ? 'vence' : 'vencen'} hoy o ya ${vencen.length === 1 ? 'venció' : 'vencieron'}`);
-  lineas.push(abiertas.length ? `Tienes ${abiertas.length} tareas pendientes${partes.length ? ': ' + partes.join(' y ') : ''}.` : 'No tienes tareas pendientes.');
+  const una = abiertas.length === 1;
+  lineas.push(abiertas.length ? `Tienes ${abiertas.length} ${una ? 'tarea pendiente' : 'tareas pendientes'}${partes.length ? ': ' + partes.join(' y ') : ''}.` : 'No tienes tareas pendientes.');
   if (googleConectado) {
-    lineas.push(noLeidos ? `Tienes ${noLeidos} correos sin leer${sugerencias ? `, y ${sugerencias} parecen tareas o citas` : ''}.` : 'No tienes correos sin leer.');
+    const sug = sugerencias === 1 ? ', y 1 parece una tarea o una cita' : sugerencias ? `, y ${sugerencias} parecen tareas o citas` : '';
+    lineas.push(noLeidos ? `Tienes ${noLeidos} ${noLeidos === 1 ? 'correo sin leer' : 'correos sin leer'}${sug}.` : 'No tienes correos sin leer.');
   }
   return lineas;
 }

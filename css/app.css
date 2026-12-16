@@ -130,3 +130,6 @@ details > summary { cursor: pointer; color: var(--suave); margin: 10px 0 4px; }
 .tarjeta textarea, .tarjeta select { width: 100%; background: var(--panel2); border: 1px solid var(--borde); border-radius: 10px; padding: 9px 11px; min-height: 64px; resize: vertical; }
 .tarjeta .nuevo select { width: auto; min-height: 0; }
 .tarjeta textarea:focus { outline: none; border-color: var(--cian); }
+
+.icono.girando { color: var(--cian); animation: girar 1s linear infinite; }
+@keyframes girar { to { transform: rotate(360deg); } }
