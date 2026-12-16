@@ -29,7 +29,10 @@
     </header>
 
     <form id="orden" class="orden" autocomplete="off">
-      <input id="orden-texto" type="text" placeholder="Dar una orden…" aria-label="Dar una orden" title="Por ejemplo: cita dentista el jueves a las 17:30">
+      <div class="campo-orden">
+        <input id="orden-texto" type="text" placeholder="Dar una orden…" aria-label="Dar una orden" title="Por ejemplo: cita dentista el jueves a las 17:30">
+        <button id="orden-limpiar" class="limpiar" type="button" aria-label="Borrar lo escrito" title="Borrar lo escrito" hidden>✕</button>
+      </div>
       <button id="orden-mic" class="icono" type="button" aria-label="Dictar" title="Dictar con la voz">🎙</button>
       <button class="btn primario" type="submit">Hecho</button>
     </form>

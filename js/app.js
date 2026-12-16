@@ -552,13 +552,29 @@ async function ejecutarOrden(texto) {
   }
 }
 
+let alLimpiarOrden = () => {};
+let verOrdenLimpiar = () => {};
+
 function configurarOrden() {
+  const limpiar = $('orden-limpiar');
+  const campo = $('orden-texto');
+  const verBoton = () => { limpiar.hidden = !campo.value; };
+  campo.addEventListener('input', verBoton);
+  limpiar.addEventListener('click', () => {
+    campo.value = '';
+    alLimpiarOrden();
+    verBoton();
+    campo.focus();
+  });
+  verOrdenLimpiar = verBoton;
+
   $('orden').addEventListener('submit', async (e) => {
     e.preventDefault();
     const campo = $('orden-texto');
     const texto = campo.value.trim();
     if (!texto) return;
     campo.value = '';
+    verOrdenLimpiar();
     try {
       await ejecutarOrden(texto);
     } catch (err) {
@@ -607,6 +623,7 @@ function configurarDictado() {
         else interino += trozo;
       }
       campo.value = (base + interino).replace(/\s+/g, ' ').trimStart();
+      verOrdenLimpiar();
     };
     r.onerror = (ev) => {
       if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
@@ -640,6 +657,10 @@ function configurarDictado() {
     } catch {
       apagar();
     }
+  };
+
+  alLimpiarOrden = () => {
+    base = '';
   };
 
   mic.addEventListener('click', () => {

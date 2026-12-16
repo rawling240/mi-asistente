@@ -32,7 +32,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .chip { background: var(--panel2); border: 1px solid var(--borde); color: var(--ambar); padding: 3px 10px; border-radius: 99px; font-size: .8rem; }
 
 .orden { display: flex; gap: 8px; margin-bottom: 12px; }
-.orden input { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--borde); border-radius: 12px; padding: 12px 14px; outline: none; }
+.campo-orden { position: relative; flex: 1; min-width: 0; display: flex; }
+.orden input { width: 100%; min-width: 0; background: var(--panel); border: 1px solid var(--borde); border-radius: 12px; padding: 12px 44px 12px 14px; outline: none; }
+.limpiar { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; border: 0; border-radius: 50%; background: var(--panel2); color: var(--suave); font-size: .95rem; line-height: 1; cursor: pointer; }
+.limpiar:hover { background: var(--rojo); color: #fff; }
 .orden input:focus { border-color: var(--cian); box-shadow: 0 0 0 3px #28d4ff2a; }
 
 .btn { background: var(--panel2); border: 1px solid var(--borde); border-radius: 12px; padding: 10px 16px; cursor: pointer; font-weight: 600; }
