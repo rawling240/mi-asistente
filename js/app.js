@@ -25,6 +25,7 @@ const estado = {
   pestana: 'resumen',
   borrandoId: null,
   verHechas: false,
+  filtroCorreo: localStorage.getItem('pv_filtro_correo') !== 'todo',
   cancelar: [],
   repintarPendiente: false,
 };
@@ -381,13 +382,28 @@ function filaCorreo(c) {
       c.enlace && c.enlace !== '#' ? h('div', { class: 'acciones' }, h('a', { class: 'enlace', href: c.enlace, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir en Gmail')) : null));
 }
 
+function cambiarFiltro(filtrar) {
+  if (estado.filtroCorreo === filtrar) return;
+  estado.filtroCorreo = filtrar;
+  localStorage.setItem('pv_filtro_correo', filtrar ? 'util' : 'todo');
+  cargarGoogle();
+}
+
+function selectorFiltro() {
+  return h('div', { class: 'nuevo' },
+    h('button', { class: `btn pequeno ${estado.filtroCorreo ? 'primario' : ''}`, type: 'button', onclick: () => cambiarFiltro(true) }, 'Sin publicidad'),
+    h('button', { class: `btn pequeno ${estado.filtroCorreo ? '' : 'primario'}`, type: 'button', onclick: () => cambiarFiltro(false) }, 'Todo el correo'),
+    h('button', { class: 'btn pequeno', type: 'button', onclick: () => cargarGoogle() }, estado.cargando ? 'Actualizando…' : 'Actualizar'));
+}
+
 function vistaCorreo() {
   return [
     bandaConectar(),
     h('section', { class: 'tarjeta' },
-      h('h2', null, `Gmail · ${estado.noLeidos} sin leer`, h('button', { class: 'btn pequeno', type: 'button', onclick: () => cargarGoogle() }, estado.cargando ? 'Actualizando…' : 'Actualizar')),
+      h('h2', null, `Gmail · ${estado.noLeidos} sin leer`, estado.filtroCorreo ? h('span', { class: 'suave' }, 'Sin publicidad ni redes') : null),
+      selectorFiltro(),
       estado.errorCorreo ? h('p', { class: 'error' }, estado.errorCorreo) : null,
-      !estado.correos.length ? h('p', { class: 'vacio' }, estado.conectado || estado.modo === 'demo' ? 'No hay correos.' : 'Conecta Google para ver tu correo.') : null,
+      !estado.correos.length ? h('p', { class: 'vacio' }, estado.conectado || estado.modo === 'demo' ? (estado.filtroCorreo ? 'No hay correos sin publicidad.' : 'No hay correos.') : 'Conecta Google para ver tu correo.') : null,
       estado.correos.map(filaCorreo)),
     h('section', { class: 'tarjeta' },
       h('h2', null, 'Outlook de Tecnotac'),
@@ -423,6 +439,7 @@ function vistaResumen() {
         prioridades.length ? prioridades.map(filaTarea) : h('p', { class: 'vacio' }, 'Nada urgente.'))),
     h('section', { class: 'tarjeta' },
       h('h2', null, `Correos sin leer · ${estado.noLeidos}`, h('button', { class: 'btn pequeno', type: 'button', onclick: () => cambiarPestana('correo') }, 'Abrir')),
+      estado.filtroCorreo ? h('p', { class: 'suave' }, 'Sin contar publicidad ni redes sociales.') : null,
       estado.errorCorreo ? h('p', { class: 'error' }, estado.errorCorreo) : null,
       sinLeer.length ? sinLeer.map(filaCorreo) : h('p', { class: 'vacio' }, estado.conectado || estado.modo === 'demo' ? 'Nada sin leer.' : 'Sin conexión con Gmail.')),
   ];
@@ -580,7 +597,7 @@ async function cargarGoogle() {
   const desde = new Date();
   desde.setHours(0, 0, 0, 0);
   const hasta = sumarDias(desde, 15);
-  const [ev, co] = await Promise.allSettled([estado.cuentas.eventos(desde, hasta), estado.cuentas.correos(15)]);
+  const [ev, co] = await Promise.allSettled([estado.cuentas.eventos(desde, hasta), estado.cuentas.correos(20, estado.filtroCorreo)]);
   estado.conectado = true;
   estado.errorCal = '';
   estado.errorCorreo = '';

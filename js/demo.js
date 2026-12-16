@@ -58,7 +58,7 @@ export async function borrarEvento(id) {
   escribir(leer().filter((e) => e.id !== id).map((e) => ({ ...e, inicio: e.inicio.toISOString(), fin: e.fin.toISOString() })));
 }
 
-export async function correos() {
+export async function correos(cuantos = 15, filtrar = true) {
   const ahora = new Date();
   const hace = (min) => new Date(ahora.getTime() - min * 60000);
   const lista = [
@@ -66,6 +66,8 @@ export async function correos() {
     { id: 'c2', de: 'Hoffmann Group', deEmail: 'news@hoffmann-group.com', asunto: 'Calendario de Adviento: carro de taller por menos de 7 €', resumen: 'Hasta el 24 de diciembre, un producto nuevo cada día.', fecha: hace(95), noLeido: true },
     { id: 'c3', de: 'Proveedor Fresas', deEmail: 'ventas@example.com', asunto: 'Presupuesto fresas FsØ8', resumen: 'Adjuntamos la oferta. Reunión el jueves a las 11:00 si os va bien.', fecha: hace(300), noLeido: false },
   ].map((c) => ({ ...c, enlace: '#' }));
-  return { noLeidos: 2, lista };
+  const publi = new Set(['c2']);
+  const vistos = filtrar ? lista.filter((c) => !publi.has(c.id)) : lista;
+  return { noLeidos: vistos.filter((c) => c.noLeido).length, lista: vistos, filtrado: filtrar };
 }
 

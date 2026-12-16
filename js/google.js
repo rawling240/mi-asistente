@@ -184,10 +184,18 @@ function separarRemitente(texto) {
   return { nombre: texto, email: texto };
 }
 
-export async function correos(cuantos = 15) {
+// Deja fuera lo que Gmail clasifica como publicidad, redes sociales y foros.
+// Las novedades (bancos, pedidos, avisos) sí se mantienen.
+export const FILTRO_UTIL = '-category:promotions -category:social -category:forums';
+
+export async function correos(cuantos = 15, filtrar = true) {
+  const q = filtrar ? FILTRO_UTIL : '';
+  const paramsLista = new URLSearchParams({ maxResults: String(cuantos), labelIds: 'INBOX' });
+  if (q) paramsLista.set('q', q);
+  const paramsNoLeidos = new URLSearchParams({ maxResults: '1', q: `in:inbox is:unread ${q}`.trim() });
   const [etiqueta, lista] = await Promise.all([
-    api(`${GMAIL}/labels/INBOX`),
-    api(`${GMAIL}/messages?maxResults=${cuantos}&labelIds=INBOX`),
+    api(`${GMAIL}/messages?${paramsNoLeidos}`),
+    api(`${GMAIL}/messages?${paramsLista}`),
   ]);
   const ids = (lista.messages || []).map((m) => m.id);
   const meta = new URLSearchParams();
@@ -195,7 +203,8 @@ export async function correos(cuantos = 15) {
   ['From', 'Subject', 'Date'].forEach((x) => meta.append('metadataHeaders', x));
   const mensajes = await Promise.all(ids.map((id) => api(`${GMAIL}/messages/${id}?${meta}`)));
   return {
-    noLeidos: etiqueta.messagesUnread || 0,
+    noLeidos: etiqueta.resultSizeEstimate || 0,
+    filtrado: filtrar,
     lista: mensajes.map((m) => {
       const r = separarRemitente(cabecera(m, 'From'));
       return {
