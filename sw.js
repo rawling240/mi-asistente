@@ -1,5 +1,5 @@
 // Hace la app instalable y que abra sin conexión.
-const VERSION = 'pv-v2';
+const VERSION = 'pv-v3';
 const CDN = 'pv-cdn-v1';
 const CASCARON = [
   './', './index.html', './css/app.css', './manifest.webmanifest',
@@ -39,8 +39,9 @@ self.addEventListener('fetch', (e) => {
   }
   // Solo los archivos de la propia app. Las API de Google nunca pasan por la caché.
   if (url.origin !== location.origin) return;
+  // Siempre pregunta al servidor si hay una versión nueva (así las actualizaciones llegan al momento)
   e.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((r) => {
         if (r.ok) caches.open(VERSION).then((c) => c.put(req, r.clone()));
         return r;
