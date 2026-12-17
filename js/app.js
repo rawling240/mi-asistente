@@ -3,7 +3,7 @@ import { h, vaciar, aviso, ventana, iso, hoyIso, deIso, sumarDias, fechaLarga, e
 import * as almacen from './store.js';
 import * as google from './google.js';
 import * as demo from './demo.js';
-import { parseOrden, coincide, resumenDia, analizarCorreo, colorPorTexto } from './ia.js';
+import { parseOrden, parsePregunta, parseSoloHoraFecha, coincide, resumenDia, analizarCorreo, colorPorTexto } from './ia.js';
 import { TAREAS_INICIALES } from './semilla.js';
 import { COLORES } from './config.js';
 
@@ -27,11 +27,14 @@ const estado = {
   verHechas: false,
   filtroCorreo: localStorage.getItem('pv_filtro_correo') !== 'todo',
   ocultos: [],
+  chat: [],
+  pendiente: null,
   cancelar: [],
   repintarPendiente: false,
 };
 
 const PESTANAS = [
+  ['chat', '💬', 'Chat'],
   ['resumen', '⌂', 'Resumen'],
   ['agenda', '📅', 'Agenda'],
   ['tareas', '✔', 'Tareas'],
@@ -75,7 +78,7 @@ function repintar() {
   estado.repintarPendiente = false;
   pintarMenu();
   const v = vaciar($('vista'));
-  const vistas = { resumen: vistaResumen, agenda: vistaAgenda, tareas: vistaTareas, correo: vistaCorreo, diario: vistaDiario };
+  const vistas = { chat: vistaChat, resumen: vistaResumen, agenda: vistaAgenda, tareas: vistaTareas, correo: vistaCorreo, diario: vistaDiario };
   v.append(...[].concat(vistas[estado.pestana]()).filter(Boolean));
 }
 document.addEventListener('focusout', () => {
@@ -593,48 +596,223 @@ function ventanaCorreo(pre = {}) {
 async function ejecutarOrden(texto) {
   const o = parseOrden(texto);
   if (o.tipo === 'tarea') {
-    if (!o.titulo) return aviso('No he entendido la tarea.');
+    if (!o.titulo) return 'No he entendido qué tarea quieres. Prueba con «tarea cambiar las brocas el viernes».';
     const id = await guardarTarea({ titulo: o.titulo, prioridad: o.prioridad, fecha: o.fecha, hora: o.horaIni || '' });
-    aviso(`Tarea creada: ${o.titulo}${o.fecha ? ' · ' + etiquetaDia(o.fecha).toLowerCase() : ''}`, { texto: 'Deshacer', fn: () => almacen.borrar('tareas', id) });
-  } else if (o.tipo === 'cita') {
-    if (!o.titulo) return aviso('No he entendido qué cita crear.');
-    if (!estado.conectado && estado.modo !== 'demo') return aviso('Para crear citas, conecta Google primero.');
-    // Sin hora no se crea a ciegas: se abre la ventana de cita ya rellenada.
+    const txt = `Tarea creada: ${o.titulo}${o.fecha ? ' · ' + etiquetaDia(o.fecha).toLowerCase() : ''}${o.prioridad === 'alta' ? ' · máxima prioridad' : ''}`;
+    aviso(txt, { texto: 'Deshacer', fn: () => almacen.borrar('tareas', id) });
+    return txt;
+  }
+  if (o.tipo === 'cita') {
+    if (!o.titulo) return 'No he entendido qué cita crear.';
+    if (!estado.conectado && estado.modo !== 'demo') return 'Para crear citas tengo que conectarme a Google. Pulsa Conectar arriba.';
     if (!o.horaIni) {
-      aviso('Falta la hora: completa la cita.');
-      nuevaCita({ titulo: o.titulo, fecha: o.fecha, avisos: o.avisos, lugar: o.lugar });
-      return;
+      estado.pendiente = { tipo: 'cita', datos: { titulo: o.titulo, fecha: o.fecha, avisos: o.avisos, lugar: o.lugar } };
+      return `¿A qué hora es «${o.titulo}»? Dime solo la hora, o pulsa + Cita si prefieres rellenarla.`;
     }
-    await crearCita({ titulo: o.titulo, fecha: o.fecha, horaIni: o.horaIni, horaFin: o.horaFin, color: o.color, avisos: o.avisos, lugar: o.lugar });
-  } else if (o.tipo === 'correo') {
-    if (!estado.conectado && estado.modo !== 'demo') return aviso('Para enviar correos, conecta Google primero.');
+    const e = await crearCita({ titulo: o.titulo, fecha: o.fecha, horaIni: o.horaIni, horaFin: o.horaFin, color: o.color, avisos: o.avisos, lugar: o.lugar });
+    if (!e) return 'No he podido crear la cita.';
+    return `Cita creada: ${o.titulo} · ${etiquetaDia(o.fecha).toLowerCase()} a las ${o.horaIni}${o.lugar ? ' en ' + o.lugar : ''}${o.avisos && o.avisos.length ? ` · ${o.avisos.length} aviso${o.avisos.length > 1 ? 's' : ''}` : ''}`;
+  }
+  if (o.tipo === 'correo') {
+    if (!estado.conectado && estado.modo !== 'demo') return 'Para enviar correos tengo que conectarme a Google.';
     ventanaCorreo({ para: o.para, asunto: o.asunto, cuerpo: o.cuerpo });
-  } else if (o.tipo === 'ubicacion') {
-    if (!estado.conectado && estado.modo !== 'demo') return aviso('Para cambiar citas, conecta Google primero.');
+    return `Te he preparado el correo${o.para ? ' para ' + o.para : ''}. Repásalo y pulsa Enviar.`;
+  }
+  if (o.tipo === 'ubicacion') {
+    if (!estado.conectado && estado.modo !== 'demo') return 'Para cambiar citas tengo que conectarme a Google.';
     const citas = estado.eventos.filter((e) => coincide(e.titulo, o.busca));
-    if (!citas.length) return aviso(`No encuentro ninguna cita que se llame «${o.busca}» en los próximos 15 días.`);
-    if (citas.length > 1) return aviso(`Hay varias citas que encajan: ${citas.slice(0, 3).map((e) => e.titulo.slice(0, 25)).join(' / ')}. Sé más concreto.`);
+    if (!citas.length) return `No encuentro ninguna cita que se llame «${o.busca}» en los próximos 15 días.`;
+    if (citas.length > 1) return `Hay varias que encajan: ${citas.slice(0, 3).map((e) => e.titulo.slice(0, 30)).join(' / ')}. ¿Cuál de ellas?`;
     await ponerUbicacion(citas[0], o.lugar);
-  } else if (o.tipo === 'nota') {
+    return `Ubicación de «${citas[0].titulo}»: ${o.lugar}`;
+  }
+  if (o.tipo === 'nota') {
     const id = almacen.nuevoId();
     await almacen.guardar('notas', id, { tema: o.tema, texto: o.texto, creada: new Date().toISOString() });
+    const txt = `Nota guardada${o.tema ? ' en ' + o.tema : ''}: ${o.texto}`;
     aviso(`Nota guardada${o.tema ? ' en ' + o.tema : ''}`, { texto: 'Deshacer', fn: () => almacen.borrar('notas', id) });
-  } else if (o.tipo === 'completar') {
+    return txt;
+  }
+  if (o.tipo === 'completar') {
     const l = tareasAbiertas().filter((t) => coincide(t.titulo, o.busca));
-    if (l.length === 1) marcarHecha(l[0]);
-    else aviso(l.length ? `Hay varias: ${l.slice(0, 3).map((t) => t.titulo.slice(0, 30)).join(' / ')}. Sé más concreto.` : 'No encuentro esa tarea.');
-  } else if (o.tipo === 'borrar') {
+    if (l.length === 1) {
+      marcarHecha(l[0]);
+      return `Hecha: ${l[0].titulo}`;
+    }
+    return l.length ? `Hay varias: ${l.slice(0, 3).map((t) => t.titulo.slice(0, 35)).join(' / ')}. ¿Cuál?` : 'No encuentro esa tarea.';
+  }
+  if (o.tipo === 'borrar') {
     const buscaCita = o.objeto && /cita|reunion|evento/.test(o.objeto);
     const tareas = !buscaCita && o.objeto !== 'nota' ? tareasAbiertas().filter((t) => coincide(t.titulo, o.busca)) : [];
     const citas = o.objeto !== 'tarea' && o.objeto !== 'nota' ? estado.eventos.filter((e) => coincide(e.titulo, o.busca)) : [];
-    const notas = o.objeto === 'nota' ? estado.notas.filter((n) => coincide(n.texto, o.busca)) : [];
+    const notas = o.objeto === 'nota' ? estado.notas.filter((x) => coincide(x.texto, o.busca)) : [];
     const total = tareas.length + citas.length + notas.length;
-    if (total === 0) aviso('No encuentro nada con ese nombre.');
-    else if (total > 1) aviso('Hay varias coincidencias. Sé más concreto.');
-    else if (tareas.length) marcarHecha(tareas[0]);
-    else if (citas.length) await borrarCita(citas[0]);
-    else if (await confirmar('¿Borrar esa nota?')) almacen.borrar('notas', notas[0].id);
+    if (total === 0) return 'No encuentro nada con ese nombre.';
+    if (total > 1) return 'Hay varias coincidencias. Sé un poco más concreto.';
+    if (tareas.length) {
+      marcarHecha(tareas[0]);
+      return `Quitada de la lista: ${tareas[0].titulo}`;
+    }
+    if (citas.length) {
+      await borrarCita(citas[0]);
+      return `Cita borrada: ${citas[0].titulo}`;
+    }
+    if (await confirmar('¿Borrar esa nota?')) {
+      almacen.borrar('notas', notas[0].id);
+      return 'Nota borrada.';
+    }
+    return 'No he borrado nada.';
   }
+  return 'No te he entendido. Escribe «ayuda» y te digo lo que sé hacer.';
+}
+
+// ---------- chat ----------
+const AYUDA = [
+  'Esto es lo que sé hacer:',
+  '• Tareas: «tarea urgente llamar a Stuart mañana», «hecha tarea brocas», «borra la tarea del postprocesador».',
+  '• Citas: «cita dentista el jueves a las 17:30 en Clínica Petrer», «pon en el calendario "Comida con Ángela" mañana a las 14:00 y avísame una hora antes».',
+  '• Cambiar una cita: «a la cita de "Marta" añade la ubicación Restaurante Krokante».',
+  '• Correos: «envía un correo a juan@empresa.es con el asunto "Pedido" y el cuerpo "Lo necesito el lunes"».',
+  '• Notas: «nota taller: FsØ8 ranurado a 0,5 mm».',
+  '• Preguntas: «¿qué tengo mañana?», «¿cuántas tareas me quedan?», «¿cuál es mi próxima cita?», «¿correos sin leer?».',
+].join('\n');
+
+function listaEventosTexto(l) {
+  return l.map((e) => `• ${e.todoElDia ? 'Todo el día' : horaDe(e.inicio)} · ${e.titulo}${e.lugar ? ' (' + e.lugar + ')' : ''}`).join('\n');
+}
+
+function responderPregunta(p) {
+  const hoy = hoyIso();
+  if (p.sobre === 'saludo') {
+    return resumenDia({
+      eventosHoy: eventosDelDia(hoy),
+      eventosManana: eventosDelDia(iso(sumarDias(new Date(), 1))),
+      tareas: estado.tareas,
+      noLeidos: estado.noLeidos,
+      sugerencias: 0,
+      googleConectado: estado.conectado || estado.modo === 'demo',
+    }).join('\n');
+  }
+  if (p.sobre === 'ayuda') return AYUDA;
+  if (p.sobre === 'proxima') {
+    const ahora = new Date();
+    const sig = [...estado.eventos].filter((e) => e.inicio > ahora).sort((a, b) => a.inicio - b.inicio)[0];
+    if (!sig) return 'No tienes ninguna cita por delante en los próximos 15 días.';
+    const faltan = Math.round((sig.inicio - ahora) / 60000);
+    const cuanto = faltan < 60 ? `en ${faltan} min` : faltan < 1440 ? `en ${Math.round(faltan / 60)} h` : etiquetaDia(iso(sig.inicio)).toLowerCase();
+    return `Tu próxima cita es «${sig.titulo}», ${cuanto}, a las ${horaDe(sig.inicio)}${sig.lugar ? ' en ' + sig.lugar : ''}.`;
+  }
+  if (p.sobre === 'correo') {
+    if (!estado.conectado && estado.modo !== 'demo') return 'No estoy conectado a Gmail ahora mismo.';
+    const sinLeer = correosVisibles().filter((c) => c.noLeido);
+    if (!estado.noLeidos) return 'No tienes correos sin leer.';
+    const quien = [...new Set(sinLeer.slice(0, 5).map((c) => c.de))].join(', ');
+    return `Tienes ${estado.noLeidos} correos sin leer${estado.filtroCorreo ? ' (sin contar publicidad)' : ''}.${quien ? '\nLos últimos, de: ' + quien + '.' : ''}`;
+  }
+  if (p.sobre === 'tareas') {
+    const abiertas = tareasAbiertas();
+    if (!abiertas.length) return 'No te queda ninguna tarea pendiente.';
+    const delDia = p.fecha ? abiertas.filter((t) => t.fecha === p.fecha) : null;
+    const lista = delDia && delDia.length ? delDia : abiertas;
+    const cab = delDia && delDia.length
+      ? `Para ${etiquetaDia(p.fecha).toLowerCase()} tienes ${lista.length}:`
+      : `Tienes ${abiertas.length} tareas pendientes, ${abiertas.filter((t) => t.prioridad === 'alta').length} de máxima prioridad:`;
+    return `${cab}\n${lista.slice(0, 10).map((t) => `• ${t.titulo}${t.fecha ? ' · ' + etiquetaDia(t.fecha).toLowerCase() : ''}`).join('\n')}`;
+  }
+  if (p.sobre === 'agenda') {
+    if (!estado.conectado && estado.modo !== 'demo') return 'No estoy conectado al calendario ahora mismo.';
+    const dia = p.fecha || hoy;
+    const l = eventosDelDia(dia);
+    const etq = etiquetaDia(dia).toLowerCase();
+    if (!l.length) return `No tienes nada en la agenda para ${etq}.`;
+    const tareasDia = tareasAbiertas().filter((t) => t.fecha === dia);
+    return `Agenda de ${etq}:\n${listaEventosTexto(l)}${tareasDia.length ? `\nY ${tareasDia.length} tarea${tareasDia.length > 1 ? 's' : ''} para ese día.` : ''}`;
+  }
+  if (p.sobre === 'resumen') {
+    return resumenDia({
+      eventosHoy: eventosDelDia(hoy),
+      eventosManana: eventosDelDia(iso(sumarDias(new Date(), 1))),
+      tareas: estado.tareas,
+      noLeidos: estado.noLeidos,
+      sugerencias: 0,
+      googleConectado: estado.conectado || estado.modo === 'demo',
+    }).join('\n');
+  }
+  return 'Eso no sé contestarlo todavía. Escribe «ayuda» y te digo lo que sé hacer.';
+}
+
+async function apuntarChat(rol, texto) {
+  const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+  await almacen.guardar('chat', id, { rol, texto, creado: new Date().toISOString() });
+  // La conversación no crece sin fin: se queda con los 200 últimos mensajes.
+  if (estado.chat.length > 220) {
+    const viejos = [...estado.chat].sort((a, b) => (a.creado || '').localeCompare(b.creado || '')).slice(0, estado.chat.length - 200);
+    for (const m of viejos) almacen.borrar('chat', m.id);
+  }
+}
+
+async function procesarMensaje(texto) {
+  await apuntarChat('yo', texto);
+  let respuesta;
+  let informativa = false;
+  try {
+    // ¿Estaba esperando un dato que faltaba?
+    if (estado.pendiente && estado.pendiente.tipo === 'cita') {
+      const extra = parseSoloHoraFecha(texto);
+      if (extra.horaIni) {
+        const d = estado.pendiente.datos;
+        estado.pendiente = null;
+        const e = await crearCita({ ...d, fecha: extra.fecha || d.fecha, horaIni: extra.horaIni, horaFin: extra.horaFin, color: colorPorTexto(d.titulo).id });
+        respuesta = e
+          ? `Cita creada: ${d.titulo} · ${etiquetaDia(extra.fecha || d.fecha).toLowerCase()} a las ${extra.horaIni}`
+          : 'No he podido crear la cita.';
+        await apuntarChat('el', respuesta);
+        return respuesta;
+      }
+      if (/^(no|dejalo|déjalo|nada|cancela)\b/i.test(texto.trim())) {
+        estado.pendiente = null;
+        respuesta = 'Vale, lo dejo.';
+        await apuntarChat('el', respuesta);
+        return respuesta;
+      }
+      estado.pendiente = null;
+    }
+    const p = parsePregunta(texto);
+    if (p) {
+      respuesta = responderPregunta(p);
+      informativa = true;
+    } else {
+      respuesta = await ejecutarOrden(texto);
+      informativa = /\?$/.test(respuesta) || respuesta.startsWith('No ') || respuesta.startsWith('Hay varias');
+    }
+  } catch (err) {
+    console.error(err);
+    respuesta = `Algo ha fallado: ${err.message}`;
+    informativa = true;
+  }
+  await apuntarChat('el', respuesta);
+  if (informativa && estado.pestana !== 'chat') cambiarPestana('chat');
+  return respuesta;
+}
+
+function vistaChat() {
+  const msgs = [...estado.chat].sort((a, b) => (a.creado || '').localeCompare(b.creado || '')).slice(-60);
+  const caja = h('section', { class: 'tarjeta' },
+    h('h2', null, 'Chat', msgs.length ? h('button', { class: 'btn pequeno', type: 'button', onclick: borrarChat }, 'Vaciar') : null),
+    h('div', { class: 'chat' },
+      msgs.length
+        ? msgs.map((m) => h('div', { class: `msg ${m.rol === 'yo' ? 'yo' : 'el'}` },
+          m.texto,
+          h('span', { class: 'hora' }, (m.creado || '').slice(11, 16))))
+        : h('p', { class: 'vacio' }, 'Escríbeme arriba lo que necesites: «¿qué tengo mañana?», «tarea comprar brocas», «cita dentista el jueves a las 17:30»… Escribe «ayuda» para ver todo lo que sé hacer.')));
+  setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 60);
+  return [caja];
+}
+
+async function borrarChat() {
+  if (!(await confirmar('¿Vaciar la conversación? Las tareas y citas no se tocan.'))) return;
+  for (const m of estado.chat) await almacen.borrar('chat', m.id);
+  aviso('Conversación vaciada');
 }
 
 let alLimpiarOrden = () => {};
@@ -660,12 +838,7 @@ function configurarOrden() {
     if (!texto) return;
     campo.value = '';
     verOrdenLimpiar();
-    try {
-      await ejecutarOrden(texto);
-    } catch (err) {
-      console.error(err);
-      aviso(`No he podido hacerlo: ${err.message}`);
-    }
+    await procesarMensaje(texto);
   });
   configurarDictado();
 }
@@ -890,6 +1063,7 @@ function suscribirTodo() {
     almacen.suscribir('diario', (l) => { estado.diario = l; repintar(); }),
     almacen.suscribir('notas', (l) => { estado.notas = l; repintar(); }),
     almacen.suscribir('ocultos', (l) => { estado.ocultos = l; repintar(); }),
+    almacen.suscribir('chat', (l) => { estado.chat = l; repintar(); }),
   ];
 }
 

@@ -326,3 +326,48 @@ export function analizarCorreo(c) {
   }
   return null;
 }
+
+
+// ---------- Preguntas (chat) ----------
+// Devuelve qué está preguntando, para que la app conteste con sus propios datos.
+export function parsePregunta(texto, ahora = new Date()) {
+  const n = norm(texto);
+  const hoy = new Date(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+  const t = texto.trim();
+  const interroga = t.startsWith('¿') || /\?\s*$/.test(t)
+    || /^(que|qué|cuando|cuándo|cuanto|cuánto|cuantos|cuántos|cuantas|cuántas|quien|quién|donde|dónde|como|cómo|hay|tengo|queda|quedan|cual|cuál|dime|enseñame|muestrame|ensename)\b/.test(norm(t));
+
+  if (/^(hola|buenas|buenos dias|buenas tardes|buenas noches|hey|que tal)\b/.test(n)) return { tipo: 'pregunta', sobre: 'saludo' };
+  if (/\b(ayuda|que puedes hacer|que sabes hacer|como funciona|que se puede|instrucciones|comandos)\b/.test(n)) return { tipo: 'pregunta', sobre: 'ayuda' };
+  if (!interroga) return null;
+
+  // ¿Qué día?
+  let fecha = null;
+  if (/\bpasado manana\b/.test(n)) fecha = sumarDias(hoy, 2);
+  else if (/\bmanana\b/.test(n)) fecha = sumarDias(hoy, 1);
+  else if (/\bhoy\b|\besta tarde\b|\besta manana\b/.test(n)) fecha = hoy;
+  else {
+    const d = /\b(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/.exec(n);
+    if (d) {
+      const objetivo = NOMBRES_DIA.indexOf(d[1]);
+      let dif = (objetivo - hoy.getDay() + 7) % 7;
+      if (dif === 0) dif = 7;
+      fecha = sumarDias(hoy, dif);
+    }
+  }
+
+  if (/\b(proxim\w*|siguiente)\b.*\b(cita|evento|reunion)\b|\b(cita|evento)\b.*\b(proxim\w*|siguiente)\b|\bque viene ahora\b/.test(n)) return { tipo: 'pregunta', sobre: 'proxima' };
+  if (/\b(correos?|emails?|mails?|bandeja)\b/.test(n)) return { tipo: 'pregunta', sobre: 'correo' };
+  if (/\btareas?\b|\bpendientes?\b|\bque me queda\b|\bque tengo que hacer\b/.test(n)) return { tipo: 'pregunta', sobre: 'tareas', fecha: fecha ? iso(fecha) : '' };
+  if (/\b(cita|citas|agenda|calendario|evento|eventos|plan|planes)\b/.test(n) || fecha) return { tipo: 'pregunta', sobre: 'agenda', fecha: fecha ? iso(fecha) : iso(hoy) };
+  if (/\b(resumen|como va|que tal va|briefing|dia)\b/.test(n)) return { tipo: 'pregunta', sobre: 'resumen' };
+  return { tipo: 'pregunta', sobre: 'nada' };
+}
+
+// Solo una hora o una fecha sueltas: sirve para completar lo que faltaba.
+export function parseSoloHoraFecha(texto, ahora = new Date()) {
+  const o = parseOrden('cita ' + texto, ahora);
+  const n = norm(texto);
+  const tieneFecha = /\b(hoy|manana|lunes|martes|miercoles|jueves|viernes|sabado|domingo|semana que viene|proxima semana)\b|\d{1,2}[\/-]\d{1,2}|\bel\s+\d{1,2}\b|\bde\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b|\ben\s+\d+\s+dias?\b/.test(n);
+  return { fecha: tieneFecha ? o.fecha : '', horaIni: o.horaIni, horaFin: o.horaFin };
+}

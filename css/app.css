@@ -136,3 +136,9 @@ details > summary { cursor: pointer; color: var(--suave); margin: 10px 0 4px; }
 
 .icono.girando { color: var(--cian); animation: girar 1s linear infinite; }
 @keyframes girar { to { transform: rotate(360deg); } }
+
+.chat { display: flex; flex-direction: column; gap: 9px; }
+.msg { max-width: 88%; padding: 9px 13px; border-radius: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.yo { align-self: flex-end; background: linear-gradient(135deg, #1d4f7a, #23407a); border-bottom-right-radius: 5px; }
+.msg.el { align-self: flex-start; background: var(--panel2); border: 1px solid var(--borde); border-bottom-left-radius: 5px; }
+.msg .hora { display: block; font-size: .68rem; color: var(--suave); margin-top: 5px; }
