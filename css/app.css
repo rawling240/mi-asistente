@@ -167,3 +167,11 @@ body.en-chat .app { padding-bottom: 150px; }
 body.en-chat .avisos { bottom: calc(58px + 72px + env(safe-area-inset-bottom)); }
 @media (min-width: 860px) { body.en-chat .avisos { bottom: 92px; } }
 .etq.trabajo { background: #123a4f; color: #8fe3ff; }
+
+/* Correo: Outlook arriba y Gmail abajo, cada uno en su mitad de la pantalla */
+.rejilla.mitades { gap: 12px; }
+@media (min-height: 560px) {
+  .rejilla.mitades { grid-template-rows: 1fr 1fr; height: calc(100vh - 200px); min-height: 440px; }
+  .rejilla.mitades > .tarjeta { overflow-y: auto; min-height: 0; }
+  .rejilla.mitades > .tarjeta > h2 { position: sticky; top: -14px; background: var(--panel); padding: 4px 0 8px; margin: -4px 0 6px; z-index: 2; }
+}

@@ -14,6 +14,10 @@ export const EMAIL_PERMITIDO = 'pedroriera240@gmail.com';
 export const NOMBRE = 'Pedro';
 export const ZONA = 'Europe/Madrid';
 
+// Cliente de OAuth de Google (el que crea Firebase). Sirve para renovar el permiso
+// de Calendar y Gmail en segundo plano, sin tener que pulsar "Conectar" cada hora.
+export const GOOGLE_CLIENT_ID = '233520155242-8m6tul2pcier3oqcivgfs9ucl41g98b9.apps.googleusercontent.com';
+
 // Permisos de Google que pide la app al entrar.
 export const SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',

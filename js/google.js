@@ -1,7 +1,7 @@
 // Inicio de sesión con Google (Firebase Auth) y acceso a Google Calendar y Gmail.
 // El permiso de Google dura 1 hora: pasado ese tiempo la app muestra "Conectar".
 import { cargarFirebase } from './firebase.js';
-import { EMAIL_PERMITIDO, SCOPES, ZONA, REMITENTES_SIEMPRE } from './config.js';
+import { EMAIL_PERMITIDO, SCOPES, ZONA, REMITENTES_SIEMPRE, GOOGLE_CLIENT_ID } from './config.js';
 import { pad, horaDe } from './util.js';
 
 const CLAVE_TOKEN = 'pv_gtoken';
@@ -17,6 +17,77 @@ const guardarToken = (t) => localStorage.setItem(CLAVE_TOKEN, JSON.stringify({ t
 const olvidarToken = () => localStorage.removeItem(CLAVE_TOKEN);
 
 export const hayToken = () => !!leerToken();
+
+// ---------- renovar el permiso sin molestar ----------
+// Google solo da el permiso durante una hora. Con la librería de identidad de Google
+// se pide otro en segundo plano, sin ventanas, mientras la sesión de Google siga abierta.
+let gis = null;
+let clienteToken = null;
+let renovando = null;
+
+function cargarGis() {
+  if (gis) return gis;
+  gis = new Promise((resolver, rechazar) => {
+    if (window.google && window.google.accounts && window.google.accounts.oauth2) return resolver(window.google);
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client';
+    s.async = true;
+    s.onload = () => resolver(window.google);
+    s.onerror = () => {
+      gis = null;
+      rechazar(new Error('No se ha podido cargar la librería de Google'));
+    };
+    document.head.append(s);
+  });
+  return gis;
+}
+
+// Devuelve true si ha conseguido un permiso nuevo. Nunca abre ventanas ni interrumpe.
+export async function renovarEnSilencio() {
+  if (leerToken()) return true;
+  if (renovando) return renovando;
+  renovando = (async () => {
+    try {
+      const g = await cargarGis();
+      if (!clienteToken) {
+        clienteToken = g.accounts.oauth2.initTokenClient({
+          client_id: GOOGLE_CLIENT_ID,
+          scope: SCOPES.join(' '),
+          hint: EMAIL_PERMITIDO,
+          prompt: '',
+          callback: () => {},
+        });
+      }
+      const resultado = await new Promise((resolver) => {
+        const corte = setTimeout(() => resolver(null), 12000);
+        clienteToken.callback = (r) => {
+          clearTimeout(corte);
+          resolver(r && r.access_token ? r.access_token : null);
+        };
+        clienteToken.error_callback = () => {
+          clearTimeout(corte);
+          resolver(null);
+        };
+        try {
+          clienteToken.requestAccessToken({ prompt: '' });
+        } catch {
+          clearTimeout(corte);
+          resolver(null);
+        }
+      });
+      if (resultado) {
+        guardarToken(resultado);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      renovando = null;
+    }
+  })();
+  return renovando;
+}
 
 // ---------- sesión ----------
 export async function alCambiarSesion(cb) {
@@ -78,8 +149,12 @@ export async function salir() {
 export const emailPermitido = (user) => !!user && (user.email || '').toLowerCase() === EMAIL_PERMITIDO;
 
 // ---------- llamadas a las API de Google ----------
-async function api(url, opciones = {}) {
-  const token = leerToken();
+async function api(url, opciones = {}, reintento = false) {
+  let token = leerToken();
+  if (!token) {
+    const ok = await renovarEnSilencio();
+    token = ok ? leerToken() : null;
+  }
   if (!token) throw Object.assign(new Error('Falta conectar Google'), { codigo: 'token' });
   const r = await fetch(url, {
     ...opciones,
@@ -87,6 +162,7 @@ async function api(url, opciones = {}) {
   });
   if (r.status === 401) {
     olvidarToken();
+    if (!reintento && (await renovarEnSilencio())) return api(url, opciones, true);
     throw Object.assign(new Error('El permiso de Google ha caducado'), { codigo: 'token' });
   }
   if (r.status === 204) return null;

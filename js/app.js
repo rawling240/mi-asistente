@@ -543,25 +543,33 @@ function selectorFiltro() {
     h('button', { class: 'btn pequeno', type: 'button', onclick: () => cargarGoogle() }, estado.cargando ? 'Actualizando…' : 'Actualizar'));
 }
 
+function tarjetaOutlook() {
+  return h('section', { class: 'tarjeta' },
+    h('h2', null, `Outlook · Tecnotac${estado.outlookConectado ? ' · ' + estado.noLeidosOutlook + ' sin leer' : ''}`,
+      estado.outlookConectado
+        ? h('button', { class: 'btn pequeno', type: 'button', onclick: () => cargarOutlook() }, 'Actualizar')
+        : h('button', { class: 'btn pequeno primario', type: 'button', onclick: conectarOutlook }, 'Conectar Outlook')),
+    estado.errorOutlook ? h('p', { class: 'error' }, estado.errorOutlook) : null,
+    !estado.outlookConectado
+      ? h('p', { class: 'suave' }, 'El correo del trabajo, solo lectura. No puede enviar ni borrar nada.')
+      : null,
+    estado.outlookConectado && !estado.correosOutlook.length ? h('p', { class: 'vacio' }, 'No hay correos.') : null,
+    estado.correosOutlook.map(filaCorreo));
+}
+
+function tarjetaGmail() {
+  return h('section', { class: 'tarjeta' },
+    h('h2', null, `Gmail · ${estado.noLeidos} sin leer`, estado.filtroCorreo ? h('span', { class: 'suave' }, 'Sin publicidad ni redes') : null),
+    selectorFiltro(),
+    estado.errorCorreo ? h('p', { class: 'error' }, estado.errorCorreo) : null,
+    !correosVisibles().length ? h('p', { class: 'vacio' }, estado.conectado || estado.modo === 'demo' ? (estado.filtroCorreo ? 'No hay correos sin publicidad.' : 'No hay correos.') : 'Conecta Google para ver tu correo.') : null,
+    correosVisibles().map(filaCorreo));
+}
+
 function vistaCorreo() {
   return [
     bandaConectar(),
-    h('section', { class: 'tarjeta' },
-      h('h2', null, `Gmail · ${estado.noLeidos} sin leer`, estado.filtroCorreo ? h('span', { class: 'suave' }, 'Sin publicidad ni redes') : null),
-      selectorFiltro(),
-      estado.errorCorreo ? h('p', { class: 'error' }, estado.errorCorreo) : null,
-      !correosVisibles().length ? h('p', { class: 'vacio' }, estado.conectado || estado.modo === 'demo' ? (estado.filtroCorreo ? 'No hay correos sin publicidad.' : 'No hay correos.') : 'Conecta Google para ver tu correo.') : null,
-      correosVisibles().map(filaCorreo)),
-    h('section', { class: 'tarjeta' },
-      h('h2', null, `Outlook de Tecnotac${estado.outlookConectado ? ' · ' + estado.noLeidosOutlook + ' sin leer' : ''}`,
-        estado.outlookConectado
-          ? h('button', { class: 'btn pequeno', type: 'button', onclick: () => cargarOutlook() }, 'Actualizar')
-          : h('button', { class: 'btn pequeno primario', type: 'button', onclick: conectarOutlook }, 'Conectar Outlook')),
-      estado.errorOutlook ? h('p', { class: 'error' }, estado.errorOutlook) : null,
-      !estado.outlookConectado
-        ? h('p', { class: 'suave' }, 'Solo lectura, con tu cuenta de Tecnotac. No puede enviar ni borrar nada.')
-        : null,
-      estado.correosOutlook.map(filaCorreo)),
+    h('div', { class: 'rejilla mitades' }, tarjetaOutlook(), tarjetaGmail()),
   ];
 }
 
@@ -1341,6 +1349,8 @@ async function conectarGoogle() {
 
 async function cargarGoogle() {
   if (!estado.cuentas) return;
+  // Si el permiso ha caducado, se renueva solo antes de pedir nada
+  if (estado.modo === 'nube' && !estado.cuentas.hayToken()) await google.renovarEnSilencio();
   if (!estado.cuentas.hayToken()) {
     estado.conectado = false;
     repintar();
@@ -1555,6 +1565,8 @@ async function iniciarNube(user) {
   estado.conectado = google.hayToken();
   repintar();
   cargarGoogle();
+  // Mientras la app esté abierta, el permiso se renueva solo cada 50 minutos
+  setInterval(() => estado.modo === 'nube' && google.renovarEnSilencio(), 50 * 60000);
 }
 
 function iniciarDemo() {
