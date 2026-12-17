@@ -47,7 +47,8 @@ export async function entrar() {
     cuenta = r.account;
   } catch (err) {
     const msg = String(err && err.message ? err.message : err);
-    if (/popup_window_error|popup_blocked|BrowserAuthError/i.test(msg)) {
+    if (/popup_window_error|popup_blocked|empty_window_error/i.test(msg)) {
+      guardarActivado(true); // para recoger la sesión al volver de la redirección
       await a.loginRedirect(peticion);
       return null;
     }

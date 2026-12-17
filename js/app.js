@@ -1589,7 +1589,34 @@ window.addEventListener('appinstalled', () => {
   aviso('App instalada. Ya la tienes con su icono en este dispositivo.');
 });
 
+// Cuando la ventana de inicio de sesión de Microsoft vuelve a la app, solo hay que
+// devolver la respuesta a la ventana principal (puente oficial de MSAL) y nada más.
+function esRespuestaMicrosoft() {
+  const h = `${location.hash}&${location.search}`;
+  return /[#&?]state=/.test(h) && /[#&?](code|error)=/.test(h);
+}
+
+async function puenteMicrosoft() {
+  for (const id of ['app', 'entrada', 'cargando']) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = id !== 'cargando';
+  }
+  const c = document.getElementById('cargando');
+  if (c) c.querySelector('p').textContent = 'Conectando con Microsoft…';
+  try {
+    const m = await import('https://cdn.jsdelivr.net/npm/@azure/msal-browser@5.31.2/redirect-bridge/+esm');
+    await m.broadcastResponseToMainFrame();
+  } catch (err) {
+    console.error('Microsoft', err);
+    if (c) c.querySelector('p').textContent = 'No se ha podido completar la conexión con Microsoft. Cierra esta ventana y vuelve a intentarlo.';
+  }
+}
+
 async function arrancar() {
+  if (esRespuestaMicrosoft()) {
+    await puenteMicrosoft();
+    return;
+  }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
   configurarOrden();
   $('btn-ajustes').addEventListener('click', abrirAjustes);
