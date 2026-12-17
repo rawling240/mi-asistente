@@ -1338,10 +1338,15 @@ function configurarDictado() {
 // el primer toque o clic que des en la app después de que caduque.
 let esperandoGesto = false;
 function vigilarPermisoGoogle() {
-  const intentar = async () => {
+  const intentar = (ev) => {
     esperandoGesto = false;
     if (estado.modo !== 'nube' || google.hayToken()) return;
-    const ok = await google.renovarEnSilencio();
+    // Sin await antes de esta llamada: el navegador solo la permite dentro del gesto
+    const pedido = google.renovarEnSilencio();
+    return seguir(pedido, ev);
+  };
+  const seguir = async (pedido) => {
+    const ok = await pedido;
     if (ok) {
       estado.conectado = true;
       await cargarGoogle();
@@ -1598,6 +1603,7 @@ async function iniciarNube(user) {
   suscribirTodo();
   estado.conectado = google.hayToken();
   repintar();
+  google.prepararRenovacion();
   cargarGoogle();
   vigilarPermisoGoogle();
 }

@@ -24,6 +24,7 @@ export const hayToken = () => !!leerToken();
 let gis = null;
 let clienteToken = null;
 let renovando = null;
+let preparando = null;
 
 function cargarGis() {
   if (gis) return gis;
@@ -45,49 +46,61 @@ function cargarGis() {
 // Pide otro permiso a Google reaprovechando la sesión que ya tienes abierta en el navegador.
 // Google obliga a abrir una ventana, así que esto solo funciona desde un toque o un clic tuyo:
 // se abre y se cierra sola en un instante, sin pedir cuenta ni permisos otra vez.
-export async function renovarEnSilencio() {
-  if (leerToken()) return true;
-  if (renovando) return renovando;
-  renovando = (async () => {
-    try {
-      const g = await cargarGis();
-      if (!clienteToken) {
-        clienteToken = g.accounts.oauth2.initTokenClient({
-          client_id: GOOGLE_CLIENT_ID,
-          scope: SCOPES.join(' '),
-          hint: EMAIL_PERMITIDO,
-          prompt: '',
-          callback: () => {},
-        });
-      }
-      const resultado = await new Promise((resolver) => {
-        const corte = setTimeout(() => resolver(null), 12000);
-        clienteToken.callback = (r) => {
-          clearTimeout(corte);
-          resolver(r && r.access_token ? r.access_token : null);
-        };
-        clienteToken.error_callback = () => {
-          clearTimeout(corte);
-          resolver(null);
-        };
-        try {
-          clienteToken.requestAccessToken({ prompt: '' });
-        } catch {
-          clearTimeout(corte);
-          resolver(null);
-        }
+// Se prepara al arrancar para que la renovacion pueda salir del toque del usuario:
+// si hubiera que cargar la libreria en ese momento, el navegador ya no la considera un gesto.
+export function prepararRenovacion() {
+  if (clienteToken || preparando) return preparando || Promise.resolve(true);
+  preparando = cargarGis()
+    .then((g) => {
+      clienteToken = g.accounts.oauth2.initTokenClient({
+        client_id: GOOGLE_CLIENT_ID,
+        scope: SCOPES.join(' '),
+        hint: EMAIL_PERMITIDO,
+        prompt: '',
+        callback: () => {},
       });
-      if (resultado) {
-        guardarToken(resultado);
-        return true;
-      }
-      return false;
+      return true;
+    })
+    .catch(() => false)
+    .finally(() => {
+      preparando = null;
+    });
+  return preparando;
+}
+
+// Pide otro permiso reaprovechando la sesion de Google que ya tienes en el navegador.
+// Tiene que llamarse dentro de un toque o un clic tuyo, y sin esperar a nada antes.
+export function renovarEnSilencio() {
+  if (leerToken()) return Promise.resolve(true);
+  if (renovando) return renovando;
+  if (!clienteToken) {
+    prepararRenovacion();
+    return Promise.resolve(false);
+  }
+  renovando = new Promise((resolver) => {
+    const corte = setTimeout(() => resolver(null), 12000);
+    clienteToken.callback = (r) => {
+      clearTimeout(corte);
+      resolver(r && r.access_token ? r.access_token : null);
+    };
+    clienteToken.error_callback = () => {
+      clearTimeout(corte);
+      resolver(null);
+    };
+    try {
+      clienteToken.requestAccessToken({ prompt: '' });
     } catch {
-      return false;
-    } finally {
-      renovando = null;
+      clearTimeout(corte);
+      resolver(null);
     }
-  })();
+  })
+    .then((t) => {
+      if (t) guardarToken(t);
+      return !!t;
+    })
+    .finally(() => {
+      renovando = null;
+    });
   return renovando;
 }
 
