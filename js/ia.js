@@ -15,8 +15,10 @@ export function colorPorTexto(texto) {
 }
 
 // ---------- Órdenes escritas o dictadas ----------
+const NUMEROS = { un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, media: 0.5, medio: 0.5 };
+
 function aMinutos(cantidad, unidad) {
-  const n = parseFloat(String(cantidad).replace(',', '.'));
+  const n = NUMEROS[cantidad] ?? parseFloat(String(cantidad).replace(',', '.'));
   if (/^d/.test(unidad)) return Math.round(n * 1440);
   if (/^h/.test(unidad)) return Math.round(n * 60);
   return Math.round(n);
@@ -50,22 +52,18 @@ export function parseOrden(texto, ahora = new Date()) {
   }
 
   let tipo = 'tarea';
-  const kCita = /^(?:(?:crea|a[nñ]ade|apunta|pon|programa|agenda|agendame|apuntame|ponme)\s+)?(?:(?:una|la|en el calendario|en la agenda)\s+)?(cita|reunion|evento|quedada)\b/.exec(n);
-  const kTarea = /^(?:(?:crea|a[nñ]ade|apunta|pon|ponme|apuntame)\s+)?(?:(?:una|la|en la lista)\s+)?(tarea|pendiente|recordatorio)\b/.exec(n);
-  if (kCita) {
-    tipo = 'cita';
-    // "reunión" y "quedada" forman parte del título; "cita" y "evento" no
-    if (/^(cita|evento)$/.test(kCita[1])) marcar(kCita);
-    else {
-      const previo = kCita[0].slice(0, kCita[0].length - kCita[1].length);
-      for (let i = kCita.index; i < kCita.index + previo.length; i++) usado[i] = true;
-    }
-  } else if (kTarea) {
-    marcar(kTarea);
-  } else {
-    const verbo = /^(?:crea|a[nñ]ade|apunta|ponme|apuntame|recuerdame|recuerda)\s+/.exec(n);
-    if (verbo) marcar(verbo);
-  }
+  // Cortesía y verbo de orden al principio: "quiero que me pongas", "añádeme", "crea"…
+  buscar(/^(?:por favor,?\s*)?(?:(?:yo\s+)?(?:quiero|queria|necesito|me gustaria|puedes|podrias|hazme|haz)\s+)?(?:que\s+)?(?:me\s+)?(?:pon(?:er|gas|me|ga|le)?|a[nñ]ad(?:e|ir|as|eme|irme)|cre(?:a|ar|es|ame)|apunt(?:a|ar|es|ame)|met(?:e|er|as)|agend(?:a|ar|es|ame)|program(?:a|ar|es|ame)|guard(?:a|ar)|recuerdame|recuerda)\s+/);
+  // Artículo suelto que quede delante ("un evento", "una cita")
+  buscar(/^(?:un|una|el|la|lo|los|las)\s+/);
+
+  const kTarea = buscar(/^(?:en la lista\s+)?(tarea|pendiente|recordatorio)\b/);
+  // "en el calendario", "en mi agenda"… y las palabras "cita" o "evento" en cualquier sitio
+  const enCalendario = buscar(/\b(?:en|a|al)\s+(?:el\s+|la\s+|mi\s+)?(?:calendario|agenda)\b/);
+  const kCita = buscar(/\b(?:una\s+|un\s+)?(?:cita|evento)\b/);
+  // Estas sí forman parte del título, así que no se marcan como usadas
+  const pistaCita = /\b(reunion|quedada|comida|cena|almuerzo|desayuno|cafe con|visita|dentista|medico|consulta|entrevista|boda|cumplea[nñ]os|partido|clase|revision medica|matrona|ecograf)\b/.test(n);
+  if (!kTarea && (enCalendario || kCita)) tipo = 'cita';
 
   // --- prioridad ---
   let prioridad = 'normal';
@@ -74,13 +72,15 @@ export function parseOrden(texto, ahora = new Date()) {
 
   // --- avisos (solo citas): "avisos 1 día antes, 2 horas antes" ---
   let avisos = [];
-  const av = /\bavis\w*\b(.*)$/.exec(n);
+  // Coge también el enganche de delante: «…, y ponme un aviso una hora antes»
+  const av = /(?:\s*[,.;]?\s*(?:y\s+)?(?:me\s+)?(?:pon(?:me|gas|er)?|a[nñ]ad(?:e|eme|ir)|quiero|con)?\s*(?:un|una|unos|dos|tres)?\s*)?\bavis\w*\b(.*)$/.exec(n);
   if (av) {
-    const re = /(\d+(?:[.,]\d+)?)\s*(minutos?|min|horas?|h|dias?|d)\b/g;
+    const re = /(\d+(?:[.,]\d+)?|un|uno|una|dos|tres|cuatro|cinco|seis|media|medio)\s*(minutos?|min|horas?|h\b|dias?|d\b)/g;
     let x;
     while ((x = re.exec(av[1]))) avisos.push(aMinutos(x[1], x[2]));
+    if (/\b(el\s+)?dia\s+(de\s+)?antes\b|\bla\s+vispera\b/.test(av[1])) avisos.push(1440);
     marcar(av);
-    avisos = [...new Set(avisos)].sort((a, b) => b - a);
+    avisos = [...new Set(avisos)].filter((m) => m > 0).sort((a, b) => b - a);
   }
 
   // --- duración ---
@@ -114,6 +114,12 @@ export function parseOrden(texto, ahora = new Date()) {
     let dif = (objetivo - hoy.getDay() + 7) % 7;
     if (dif === 0) dif = 7;
     fecha = sumarDias(hoy, dif);
+  } else if ((f = buscar(/\bel\s+(3[01]|[12]\d|[1-9])\b(?!\s*(?:[:.,]|mm|cm|m\b|%|€|eur|piezas|uds|min\b|h\b))/))) {
+    // "el 28" a secas: ese día de este mes, o del mes que viene si ya pasó
+    const dia = parseInt(f[1], 10);
+    let d = new Date(hoy.getFullYear(), hoy.getMonth(), dia);
+    if (d < hoy) d = new Date(hoy.getFullYear(), hoy.getMonth() + 1, dia);
+    fecha = d;
   }
 
   // --- hora ---
@@ -155,10 +161,11 @@ export function parseOrden(texto, ahora = new Date()) {
     .replace(/^(?:de la|de|del|el|la|para|que|un|una)\s+/i, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
+  titulo = titulo.replace(/^[«"'¡¿(]+|[»"')!?.]+$/g, '').trim();
   titulo = mayus(titulo);
 
-  // Si parece una cita (hay hora y el texto sugiere cita), la tratamos como cita
-  if (tipo === 'tarea' && !kTarea && horaIni && fecha && /reunion|cita|visita|cena|comida|dentista|medico|quedamos|llamada/.test(norm(titulo))) tipo = 'cita';
+  // Sin decir "cita" ni "calendario": si hay hora y el texto suena a cita, la tratamos como cita
+  if (tipo === 'tarea' && !kTarea && horaIni && (pistaCita || /\bquedamos\b/.test(n))) tipo = 'cita';
   if (tipo === 'cita' && !fecha) fecha = hoy;
 
   const color = colorPorTexto(titulo);

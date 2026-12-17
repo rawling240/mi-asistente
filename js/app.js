@@ -529,6 +529,12 @@ async function ejecutarOrden(texto) {
   } else if (o.tipo === 'cita') {
     if (!o.titulo) return aviso('No he entendido qué cita crear.');
     if (!estado.conectado && estado.modo !== 'demo') return aviso('Para crear citas, conecta Google primero.');
+    // Sin hora no se crea a ciegas: se abre la ventana de cita ya rellenada.
+    if (!o.horaIni) {
+      aviso('Falta la hora: completa la cita.');
+      nuevaCita({ titulo: o.titulo, fecha: o.fecha, avisos: o.avisos });
+      return;
+    }
     await crearCita({ titulo: o.titulo, fecha: o.fecha, horaIni: o.horaIni, horaFin: o.horaFin, color: o.color, avisos: o.avisos });
   } else if (o.tipo === 'nota') {
     const id = almacen.nuevoId();
