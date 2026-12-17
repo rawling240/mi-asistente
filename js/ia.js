@@ -51,6 +51,39 @@ export function parseOrden(texto, ahora = new Date()) {
     return { tipo: 'nota', tema: tema ? mayus(tema) : '', texto: texto2 };
   }
 
+  // ¿Es cambiar la ubicación de una cita que ya existe? (no lleva hora: con hora se entiende que es una cita nueva)
+  const palabraUb = /\b(?:ubicacion|lugar|sitio|direccion)\b/.test(n);
+  const palabraCita = /\b(?:cita|evento|reunion)\b/.test(n);
+  const palabraVerbo = /\b(?:a[nñ]ad\w*|pon\w*|cambi\w*|actualiz\w*|met\w*|asign\w*)\b/.test(n);
+  const hayHora = /\b(?:a\s+las?\s+\d|\d{1,2}[:.]\d{2})/.test(n);
+  if (palabraUb && palabraCita && palabraVerbo && !hayHora) {
+    const trozo = (m, g) => {
+      const pos = m[0].indexOf(m[g]);
+      return t.slice(m.index + pos, m.index + pos + m[g].length);
+    };
+    const limpiar = (x) => x
+      .replace(/^[\s:,]+|[\s.,;]+$/g, '')
+      .replace(/^(?:en|es|a|de|del|de la)\s+/i, '')
+      .replace(/^(?:el|la|los|las)\s+/i, '')
+      .trim();
+    // «a la cita de X … añade la ubicación Y»
+    const p1 = /\b(?:cita|evento|reunion)\b\s*(?:de la\s+|del\s+|de\s+)?(.{2,60}?)\s+(?:hay que\s+)?\b(?:a[nñ]ad\w*|pon\w*|cambi\w*|actualiz\w*|met\w*|asign\w*)\b\s*(?:la\s+|el\s+|una\s+|un\s+)?\b(?:ubicacion|lugar|sitio|direccion)\b\s*(?::|en\s+|es\s+|a\s+)?\s*(.{2,})$/.exec(n);
+    // «añade la ubicación Y a la cita de X»
+    const p2 = /\b(?:ubicacion|lugar|sitio|direccion)\b\s*(?::|en\s+|es\s+)?\s*(.{2,}?)\s+(?:a|en|para)\s+(?:la\s+|el\s+)?(?:cita|evento|reunion)\b\s*(?:de la\s+|del\s+|de\s+)?(.{2,})$/.exec(n);
+    // «cambia la ubicación de la cita X a Y»
+    const p3 = /\b(?:ubicacion|lugar|sitio|direccion)\b\s*(?:de la|del|de)\s+(?:cita|evento|reunion)?\s*(.{2,60}?)\s+(?:a|por|es)\s+(.{2,})$/.exec(n);
+    let busca = '';
+    let donde = '';
+    if (p1) { busca = trozo(p1, 1); donde = trozo(p1, 2); }
+    else if (p2) { donde = trozo(p2, 1); busca = trozo(p2, 2); }
+    else if (p3) { busca = trozo(p3, 1); donde = trozo(p3, 2); }
+    const mc = /["“”«»]([^"“”«»]{2,80})["“”«»]/.exec(t);
+    if (mc) busca = mc[1];
+    busca = limpiar(busca);
+    donde = limpiar(donde);
+    if (busca && donde.length > 2) return { tipo: 'ubicacion', busca, lugar: donde };
+  }
+
   let tipo = 'tarea';
   // Cortesía y verbo de orden al principio: "quiero que me pongas", "añádeme", "crea"…
   buscar(/^(?:por favor,?\s*)?(?:(?:yo\s+)?(?:quiero|queria|necesito|me gustaria|puedes|podrias|hazme|haz)\s+)?(?:que\s+)?(?:me\s+)?(?:pon(?:er|gas|me|ga|le)?|a[nñ]ad(?:e|ir|as|eme|irme)|cre(?:a|ar|es|ame)|apunt(?:a|ar|es|ame)|met(?:e|er|as)|agend(?:a|ar|es|ame)|program(?:a|ar|es|ame)|guard(?:a|ar)|recuerdame|recuerda)\s+/);

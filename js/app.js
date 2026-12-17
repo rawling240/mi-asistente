@@ -259,6 +259,27 @@ function filaEvento(e, conBorrar) {
         : null));
 }
 
+async function ponerUbicacion(e, lugar) {
+  const antes = e.lugar || '';
+  try {
+    const nuevo = await estado.cuentas.actualizarEvento(e.id, { location: lugar });
+    estado.eventos = estado.eventos.map((x) => (x.id === e.id ? nuevo : x));
+    repintar();
+    aviso(`Ubicación de ${nuevo.titulo}: ${lugar}`, {
+      texto: 'Deshacer',
+      fn: async () => {
+        const v = await estado.cuentas.actualizarEvento(e.id, { location: antes });
+        estado.eventos = estado.eventos.map((x) => (x.id === e.id ? v : x));
+        repintar();
+      },
+    });
+  } catch (err) {
+    if (err.codigo === 'token') estado.conectado = false;
+    aviso(`No se pudo cambiar la ubicación: ${err.message}`);
+    repintar();
+  }
+}
+
 async function borrarCita(e) {
   if (!(await confirmar(`¿Borrar la cita «${e.titulo}» de Google Calendar?`))) return;
   try {
@@ -542,6 +563,12 @@ async function ejecutarOrden(texto) {
       return;
     }
     await crearCita({ titulo: o.titulo, fecha: o.fecha, horaIni: o.horaIni, horaFin: o.horaFin, color: o.color, avisos: o.avisos, lugar: o.lugar });
+  } else if (o.tipo === 'ubicacion') {
+    if (!estado.conectado && estado.modo !== 'demo') return aviso('Para cambiar citas, conecta Google primero.');
+    const citas = estado.eventos.filter((e) => coincide(e.titulo, o.busca));
+    if (!citas.length) return aviso(`No encuentro ninguna cita que se llame «${o.busca}» en los próximos 15 días.`);
+    if (citas.length > 1) return aviso(`Hay varias citas que encajan: ${citas.slice(0, 3).map((e) => e.titulo.slice(0, 25)).join(' / ')}. Sé más concreto.`);
+    await ponerUbicacion(citas[0], o.lugar);
   } else if (o.tipo === 'nota') {
     const id = almacen.nuevoId();
     await almacen.guardar('notas', id, { tema: o.tema, texto: o.texto, creada: new Date().toISOString() });

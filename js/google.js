@@ -161,6 +161,12 @@ export async function crearEvento({ titulo, fecha, horaIni, horaFin, color, avis
   return aEvento(e);
 }
 
+// Cambia campos sueltos de una cita que ya existe (por ejemplo la ubicación).
+export async function actualizarEvento(id, cambios) {
+  const e = await api(`${CAL}/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(cambios) });
+  return aEvento(e);
+}
+
 export async function borrarEvento(id) {
   await api(`${CAL}/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

@@ -54,6 +54,15 @@ export async function crearEvento({ titulo, fecha, horaIni, horaFin, color, luga
   return { ...e, inicio: ini, fin };
 }
 
+export async function actualizarEvento(id, cambios) {
+  const lista = leer();
+  const e = lista.find((x) => x.id === id);
+  if (e && 'location' in cambios) e.lugar = cambios.location;
+  if (e && cambios.summary) e.titulo = cambios.summary;
+  escribir(lista.map((x) => ({ ...x, inicio: x.inicio.toISOString(), fin: x.fin.toISOString() })));
+  return e;
+}
+
 export async function borrarEvento(id) {
   escribir(leer().filter((e) => e.id !== id).map((e) => ({ ...e, inicio: e.inicio.toISOString(), fin: e.fin.toISOString() })));
 }
