@@ -190,12 +190,11 @@ body.en-chat .subir {
   justify-content: center;
   border: 1px solid var(--borde);
   border-radius: 50%;
-  background: var(--tarjeta);
-  color: var(--texto);
+  background: linear-gradient(135deg, #1cb8e6, #2f7bff);
+  color: #04101f;
   font-size: 20px;
   line-height: 1;
   cursor: pointer;
   box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
 }
-body.en-chat .subir:hover { background: var(--fondo2); }
 body.en-chat .subir:active { transform: scale(.94); }
