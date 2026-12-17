@@ -1516,10 +1516,32 @@ function iniciarDemo() {
   cargarGoogle();
 }
 
+// Instalar como aplicación (Chrome y Edge avisan cuando se puede)
+let avisoInstalar = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  avisoInstalar = e;
+  const b = document.getElementById('btn-instalar');
+  if (b) b.hidden = false;
+});
+window.addEventListener('appinstalled', () => {
+  avisoInstalar = null;
+  const b = document.getElementById('btn-instalar');
+  if (b) b.hidden = true;
+  aviso('App instalada. Ya la tienes con su icono en este dispositivo.');
+});
+
 async function arrancar() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
   configurarOrden();
   $('btn-ajustes').addEventListener('click', abrirAjustes);
+  $('btn-instalar').addEventListener('click', async () => {
+    if (!avisoInstalar) return;
+    avisoInstalar.prompt();
+    await avisoInstalar.userChoice;
+    avisoInstalar = null;
+    $('btn-instalar').hidden = true;
+  });
   $('btn-actualizar').addEventListener('click', () => {
     if (estado.conectado || estado.modo === 'demo') cargarGoogle();
     else conectarGoogle();
