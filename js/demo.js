@@ -80,3 +80,8 @@ export async function correos(cuantos = 15, filtrar = true) {
   return { noLeidos: vistos.filter((c) => c.noLeido).length, lista: vistos, filtrado: filtrar };
 }
 
+
+export async function enviarCorreo({ para, asunto }) {
+  console.log('Modo demo: no se envía nada', para, asunto);
+  return { id: 'demo' };
+}

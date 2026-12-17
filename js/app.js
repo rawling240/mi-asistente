@@ -546,6 +546,49 @@ function vistaDiario() {
   ];
 }
 
+// ---------- correo ----------
+function ventanaCorreo(pre = {}) {
+  const para = h('input', { type: 'email', value: pre.para || '', placeholder: 'direccion@ejemplo.com' });
+  const asunto = h('input', { type: 'text', value: pre.asunto || '', placeholder: 'Asunto' });
+  const cuerpo = h('textarea', { style: 'min-height:120px' }, pre.cuerpo || '');
+  const contenido = h('div', null,
+    h('label', { class: 'campo' }, 'Para'), para,
+    h('label', { class: 'campo' }, 'Asunto'), asunto,
+    h('label', { class: 'campo' }, 'Mensaje'), cuerpo,
+    h('p', { class: 'suave', style: 'margin-top:10px' }, 'Se enviará desde tu Gmail. Repásalo antes.'));
+  ventana('Enviar correo', contenido, [
+    { texto: 'Cancelar' },
+    {
+      texto: 'Enviar',
+      clase: 'primario',
+      fn: async () => {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(para.value.trim())) {
+          aviso('La dirección no es válida.');
+          para.focus();
+          return false;
+        }
+        if (!cuerpo.value.trim() && !asunto.value.trim()) {
+          asunto.focus();
+          return false;
+        }
+        try {
+          await estado.cuentas.enviarCorreo({ para: para.value.trim(), asunto: asunto.value.trim(), cuerpo: cuerpo.value });
+          aviso(`Correo enviado a ${para.value.trim()}`);
+        } catch (err) {
+          if (err.estado === 403 || /scope|permis/i.test(err.message)) {
+            estado.conectado = false;
+            repintar();
+            aviso('Falta el permiso de envío: pulsa Conectar y acepta "Enviar correo en tu nombre".');
+          } else {
+            aviso(`No se pudo enviar: ${err.message}`);
+          }
+          return false;
+        }
+      },
+    },
+  ]);
+}
+
 // ---------- órdenes ----------
 async function ejecutarOrden(texto) {
   const o = parseOrden(texto);
@@ -563,6 +606,9 @@ async function ejecutarOrden(texto) {
       return;
     }
     await crearCita({ titulo: o.titulo, fecha: o.fecha, horaIni: o.horaIni, horaFin: o.horaFin, color: o.color, avisos: o.avisos, lugar: o.lugar });
+  } else if (o.tipo === 'correo') {
+    if (!estado.conectado && estado.modo !== 'demo') return aviso('Para enviar correos, conecta Google primero.');
+    ventanaCorreo({ para: o.para, asunto: o.asunto, cuerpo: o.cuerpo });
   } else if (o.tipo === 'ubicacion') {
     if (!estado.conectado && estado.modo !== 'demo') return aviso('Para cambiar citas, conecta Google primero.');
     const citas = estado.eventos.filter((e) => coincide(e.titulo, o.busca));

@@ -51,6 +51,30 @@ export function parseOrden(texto, ahora = new Date()) {
     return { tipo: 'nota', tema: tema ? mayus(tema) : '', texto: texto2 };
   }
 
+  // ¿Enviar un correo?
+  if (/\b(?:correo|email|e-?mail)\b/.test(n) && /\b(?:envi\w*|mand\w*|escrib\w*|redact\w*)\b/.test(n)) {
+    const dest = (/[\w.+-]+@[\w-]+\.[\w.-]+/.exec(t) || [''])[0];
+    const limpia = (x) => {
+      const q = /["“«]([^"”»]{1,500})["”»]/.exec(x);
+      if (q) return q[1].trim();
+      return x
+        .replace(/^[\s:,]+/, '')
+        .replace(/^(?:de|es|que\s+diga|diciendo|con|y|del\s+correo)\s+/i, '')
+        .replace(/\s+(?:y|e)\s+(?:en\s+)?(?:el|la)?\s*$/i, '')
+        .replace(/[\s.,;]+$/, '')
+        .trim();
+    };
+    const mA = /\basunto\b/.exec(n);
+    const mC = /\b(?:cuerpo|mensaje|texto|contenido)\b/.exec(n);
+    const finA = mA ? mA.index + mA[0].length : -1;
+    const finC = mC ? mC.index + mC[0].length : -1;
+    let asunto = '';
+    let cuerpo = '';
+    if (mA) asunto = limpia(t.slice(finA, mC && mC.index > finA ? mC.index : t.length));
+    if (mC) cuerpo = limpia(t.slice(finC, mA && mA.index > finC ? mA.index : t.length));
+    return { tipo: 'correo', para: dest, asunto, cuerpo };
+  }
+
   // ¿Es cambiar la ubicación de una cita que ya existe? (no lleva hora: con hora se entiende que es una cita nueva)
   const palabraUb = /\b(?:ubicacion|lugar|sitio|direccion)\b/.test(n);
   const palabraCita = /\b(?:cita|evento|reunion)\b/.test(n);

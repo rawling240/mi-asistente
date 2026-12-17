@@ -198,6 +198,27 @@ export const FILTRO_UTIL = REMITENTES_SIEMPRE.length
   ? `(${SIN_PUBLI}) OR ${REMITENTES_SIEMPRE.map((d) => `from:${d}`).join(' OR ')}`
   : SIN_PUBLI;
 
+// Envía un correo desde la cuenta de Gmail del usuario.
+function b64(texto) {
+  const bytes = new TextEncoder().encode(texto);
+  let bin = '';
+  bytes.forEach((x) => { bin += String.fromCharCode(x); });
+  return btoa(bin);
+}
+const b64url = (texto) => b64(texto).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+export async function enviarCorreo({ para, asunto, cuerpo }) {
+  const cabeceras = [
+    `To: ${para}`,
+    `Subject: =?UTF-8?B?${b64(asunto)}?=`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+  ].join('\r\n');
+  const bruto = `${cabeceras}\r\n\r\n${b64(cuerpo)}`;
+  return api(`${GMAIL}/messages/send`, { method: 'POST', body: JSON.stringify({ raw: b64url(bruto) }) });
+}
+
 export async function correos(cuantos = 15, filtrar = true) {
   const q = filtrar ? FILTRO_UTIL : '';
   const paramsLista = new URLSearchParams({ maxResults: String(cuantos), labelIds: 'INBOX' });
