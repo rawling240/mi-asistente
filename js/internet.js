@@ -27,15 +27,33 @@ function direccionCorta(x) {
   return partes.length ? partes.join(', ') : x.display_name.split(',').slice(0, 3).join(',').trim();
 }
 
-export async function buscarLugar(texto, { soloEspana = true } = {}) {
-  const clave = `${soloEspana}|${norm(texto)}`;
-  if (cacheLugares.has(clave)) return cacheLugares.get(clave);
+const VACIAS = new Set(['el', 'la', 'los', 'las', 'de', 'del', 'en', 'y', 'un', 'una', 'restaurante', 'bar', 'cafeteria', 'hotel', 'tienda', 'sitio', 'lugar', 'local']);
+
+async function consultaNominatim(q, soloEspana) {
   await esperarTurnoNominatim();
-  const p = new URLSearchParams({ format: 'jsonv2', limit: '3', addressdetails: '1', 'accept-language': 'es', q: texto });
+  const p = new URLSearchParams({
+    format: 'jsonv2', limit: '3', addressdetails: '1', 'accept-language': 'es', q,
+    // Da preferencia a la provincia de Alicante, sin excluir el resto
+    viewbox: '-1.2,38.95,0.3,37.8', bounded: '0',
+  });
   if (soloEspana) p.set('countrycodes', 'es');
   const r = await fetch(`https://nominatim.openstreetmap.org/search?${p}`, { headers: { Accept: 'application/json' } });
   if (!r.ok) throw new Error(`OpenStreetMap respondió ${r.status}`);
-  const datos = await r.json();
+  return r.json();
+}
+
+export async function buscarLugar(texto, { soloEspana = true } = {}) {
+  const clave = `${soloEspana}|${norm(texto)}`;
+  if (cacheLugares.has(clave)) return cacheLugares.get(clave);
+  // Se prueba la frase entera y, si no sale nada, versiones más cortas («restaurante Krokante de San Juan» → «Krokante San Juan» → «Krokante»)
+  const palabras = texto.split(/\s+/).filter(Boolean);
+  const utiles = palabras.filter((w) => !VACIAS.has(norm(w)));
+  const intentos = [...new Set([texto, utiles.join(' '), utiles[0]].filter((x) => x && x.length > 2))];
+  let datos = [];
+  for (const q of intentos) {
+    datos = await consultaNominatim(q, soloEspana);
+    if (datos.length) break;
+  }
   let lista = datos.map((x) => ({
     nombre: x.name || x.display_name.split(',')[0],
     direccion: direccionCorta(x),
