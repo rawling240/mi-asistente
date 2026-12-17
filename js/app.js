@@ -989,7 +989,8 @@ async function accionDeIA(a, texto) {
       return `He entendido esto:\n${describirAccion(accion)}\n¿La guardo? (sí / no)`;
     }
     default: {
-      const accion = { tipo: 'tarea', titulo: mayus(a.titulo || texto.slice(0, 80)), fecha: fh(a.cuando).fecha, prioridad: a.prioridad === 'alta' ? 'alta' : 'normal' };
+      const dicePrisa = /\b(urgente|urge|importante|cuanto antes|sin falta|prioridad)\b/.test(norm(texto));
+      const accion = { tipo: 'tarea', titulo: mayus(a.titulo || texto.slice(0, 80)), fecha: fh(a.cuando).fecha, prioridad: a.prioridad === 'alta' && dicePrisa ? 'alta' : 'normal' };
       estado.pendiente = { tipo: 'ia', accion };
       return `He entendido esto:\n${describirAccion(accion)}\n¿Lo apunto? (sí / no)`;
     }

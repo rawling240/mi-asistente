@@ -31,7 +31,7 @@ const ESQUEMA = {
 
 const SISTEMA = `Eres el asistente de agenda de Pedro, que trabaja en un taller de moldes. Conviertes lo que escribe en UNA sola acción en JSON. No inventes datos: si algo no aparece en la frase, déjalo vacío.
 Acciones:
-- tarea: algo que tiene que hacer. Campos: titulo (corto, empieza por verbo), cuando (el día tal como lo dice: "mañana", "el viernes", "22/12"), prioridad ("alta" si es urgente).
+- tarea: algo que tiene que hacer. Campos: titulo (corto, empieza por verbo), cuando (el día tal como lo dice: "mañana", "el viernes", "22/12"), prioridad: "alta" SOLO si dice urgente, importante, cuanto antes o sin falta; en cualquier otro caso "normal".
 - cita: un evento con día y hora para el calendario. Campos: titulo, cuando, hora ("14:30"), lugar.
 - correo: enviar un email. Campos: para (dirección), asunto, cuerpo.
 - nota: apuntar un dato para recordar. Campos: titulo (tema), cuerpo (el dato).
@@ -46,6 +46,7 @@ Responde solo con el JSON.`;
 
 const EJEMPLOS = [
   ['acuérdate de que el viernes tengo que llevar el coche al taller a primera hora', { accion: 'tarea', titulo: 'Llevar el coche al taller', cuando: 'el viernes', prioridad: 'normal' }],
+  ['es urgente que llame a Stuart por lo de los ajustes', { accion: 'tarea', titulo: 'Llamar a Stuart por los ajustes', cuando: '', prioridad: 'alta' }],
   ['el martes que viene comemos con los de Repetto a las dos y media en el Bar Antonio', { accion: 'cita', titulo: 'Comida con Repetto', cuando: 'el martes', hora: '14:30', lugar: 'Bar Antonio' }],
   ['¿dónde está el restaurante Krokante de San Juan?', { accion: 'buscar_lugar', consulta: 'Restaurante Krokante San Juan' }],
   ['¿va a llover mañana en Elda?', { accion: 'tiempo', consulta: 'Elda', cuando: 'mañana' }],
