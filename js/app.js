@@ -525,8 +525,9 @@ function filaCorreo(c) {
           h('button', { class: 'btn pequeno', type: 'button', onclick: () => { descartar(c.id); repintar(); } }, 'Descartar'))
         : null,
       h('div', { class: 'acciones' },
-        c.enlace && c.enlace !== '#' ? h('a', { class: 'enlace', href: c.enlace, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir en Gmail') : null,
-        h('button', { class: 'btn pequeno', type: 'button', title: `No volver a ver correos de ${dominioDe(c.deEmail)}`, onclick: () => ocultarRemitente(c) }, 'Ocultar remitente'))));
+        c.enlace && c.enlace !== '#' ? h('a', { class: 'enlace', href: c.enlace, target: '_blank', rel: 'noopener noreferrer' }, c.origen === 'outlook' ? 'Abrir en Outlook' : 'Abrir en Gmail') : null,
+        // Outlook es solo lectura y su bandeja no pasa por el filtro de Gmail
+        c.origen === 'outlook' ? null : h('button', { class: 'btn pequeno', type: 'button', title: `No volver a ver correos de ${dominioDe(c.deEmail)}`, onclick: () => ocultarRemitente(c) }, 'Ocultar remitente'))));
 }
 
 function cambiarFiltro(filtrar) {
