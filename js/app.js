@@ -626,6 +626,18 @@ function vistaDiario() {
     await almacen.guardar('diario', hoy, { fecha: hoy, bien: bien.value.trim(), mal: mal.value.trim(), mejorar: mejorar.value.trim(), valor: nota });
     aviso('Diario guardado');
   };
+  // Vacia los tres cuadros y las estrellas. Si el dia ya estaba guardado, tambien lo borra.
+  const vaciarDia = async () => {
+    const habia = bien.value.trim() || mal.value.trim() || mejorar.value.trim() || nota;
+    if (habia && !(await confirmar('¿Vaciar lo escrito hoy?'))) return;
+    bien.value = '';
+    mal.value = '';
+    mejorar.value = '';
+    nota = 0;
+    pintarEstrellas();
+    if (hoyDoc.id) await almacen.borrar('diario', hoy);
+    bien.focus();
+  };
   const ultimos = estado.diario.filter((d) => d.id !== hoy).sort((a, b) => b.id.localeCompare(a.id)).slice(0, 14);
   const semana = estado.diario.filter((d) => d.valor && d.id >= iso(sumarDias(new Date(), -6)));
   const media = semana.length ? (semana.reduce((s, d) => s + d.valor, 0) / semana.length).toFixed(1) : null;
@@ -637,7 +649,9 @@ function vistaDiario() {
       h('label', { class: 'campo' }, 'Qué ha ido bien'), bien,
       h('label', { class: 'campo' }, 'Qué no'), mal,
       h('label', { class: 'campo' }, 'Qué mejorar mañana'), mejorar,
-      h('div', { class: 'ventana-pie' }, h('button', { class: 'btn primario', type: 'button', onclick: guardarDia }, 'Guardar'))),
+      h('div', { class: 'ventana-pie' },
+        h('button', { class: 'btn', type: 'button', onclick: vaciarDia }, 'Vaciar'),
+        h('button', { class: 'btn primario', type: 'button', onclick: guardarDia }, 'Guardar'))),
     h('section', { class: 'tarjeta' },
       h('h2', null, 'Últimos días', media ? h('span', { class: 'suave' }, `Media de la semana: ${media} / 5 (${semana.length} días)`) : null),
       ultimos.length
@@ -645,7 +659,8 @@ function vistaDiario() {
           h('div', { class: 'titulo' }, `${etiquetaDia(d.id)} ${d.valor ? '· ' + '★'.repeat(d.valor) : ''}`),
           d.bien ? h('div', { class: 'meta diario-nota' }, `Bien: ${d.bien}`) : null,
           d.mal ? h('div', { class: 'meta diario-nota' }, `No: ${d.mal}`) : null,
-          d.mejorar ? h('div', { class: 'meta diario-nota' }, `Mejorar: ${d.mejorar}`) : null)))
+          d.mejorar ? h('div', { class: 'meta diario-nota' }, `Mejorar: ${d.mejorar}`) : null,
+          h('div', { class: 'acciones' }, h('button', { class: 'btn pequeno peligro', type: 'button', onclick: async () => { if (await confirmar(`¿Borrar el día ${etiquetaDia(d.id)}?`)) almacen.borrar('diario', d.id); } }, 'Borrar')))))
         : h('p', { class: 'vacio' }, 'Aún no hay días anteriores.')),
     h('section', { class: 'tarjeta' },
       h('h2', null, 'Notas rápidas', h('span', { class: 'suave' }, 'Escribe «nota taller: …» en la caja de órdenes')),
