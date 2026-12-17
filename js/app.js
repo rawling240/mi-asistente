@@ -1,5 +1,5 @@
 // Panel de vida: pantallas y lógica principal.
-import { h, vaciar, aviso, ventana, iso, hoyIso, deIso, sumarDias, fechaLarga, etiquetaDia, horaDe, pad, mayus } from './util.js';
+import { h, vaciar, aviso, ventana, iso, hoyIso, deIso, sumarDias, fechaLarga, etiquetaDia, horaDe, pad, mayus, norm } from './util.js';
 import * as almacen from './store.js';
 import * as google from './google.js';
 import * as demo from './demo.js';
@@ -28,6 +28,7 @@ const estado = {
   filtroCorreo: localStorage.getItem('pv_filtro_correo') !== 'todo',
   ocultos: [],
   chat: [],
+  memoria: [],
   pendiente: null,
   cancelar: [],
   repintarPendiente: false,
@@ -103,6 +104,82 @@ function cambiarPestana(id) {
   estado.borrandoId = null;
   repintar();
   window.scrollTo({ top: 0 });
+}
+
+// ---------- lo que la app va aprendiendo ----------
+// Guarda en la nube el lugar, la hora y el color que sueles usar para cada tipo de cita,
+// y las palabras tuyas (nombres de clientes, máquinas, referencias) para no destrozarlas al dictar.
+const PALABRAS_CLAVE_FUERA = new Set(['para', 'con', 'este', 'esta', 'unos', 'unas', 'desde', 'hasta', 'sobre', 'donde', 'cuando', 'nuevo', 'nueva']);
+
+function claveDe(titulo) {
+  const palabras = norm(titulo).replace(/[^a-z0-9ñ ]/g, ' ').split(/\s+/).filter((p) => p.length >= 4 && !PALABRAS_CLAVE_FUERA.has(p));
+  return palabras.slice(0, 2).join(' ');
+}
+
+function recordado(tipo, titulo) {
+  const clave = claveDe(titulo);
+  if (!clave) return null;
+  const exacto = estado.memoria.find((m) => m.tipo === tipo && m.clave === clave);
+  if (exacto) return exacto.valor;
+  const primera = clave.split(' ')[0];
+  const parcial = estado.memoria.find((m) => m.tipo === tipo && m.clave.split(' ')[0] === primera);
+  return parcial ? parcial.valor : null;
+}
+
+async function aprender(tipo, clave, valor) {
+  if (!clave || !valor) return;
+  const id = `${tipo}-${clave}`.replace(/[^a-z0-9ñ -]/gi, '_').slice(0, 100);
+  const prev = estado.memoria.find((m) => m.id === id);
+  const veces = prev && prev.valor === valor ? (prev.veces || 1) + 1 : 1;
+  await almacen.guardar('memoria', id, { tipo, clave, valor, veces, actualizado: new Date().toISOString() });
+}
+
+async function aprenderDeCita(datos) {
+  const clave = claveDe(datos.titulo);
+  if (!clave) return;
+  if (datos.lugar) await aprender('lugar', clave, datos.lugar);
+  if (datos.horaIni) await aprender('hora', clave, datos.horaIni);
+  if (datos.colorManual) await aprender('color', clave, String(datos.colorManual));
+}
+
+// Palabras tuyas: nombres propios y referencias (Stuart, Repetto, FsØ8, Gentiger…)
+function aprenderPalabras(texto) {
+  const trozos = (texto || '').split(/[\s,;.:()"«»]+/);
+  const palabras = trozos
+    .slice(1) // la primera palabra suele ir en mayúscula por ser el principio de la frase
+    .filter((w) => w.length >= 4 && /[A-ZÁÉÍÓÚÑ0-9Ø]/.test(w));
+  palabras.slice(0, 8).forEach((w) => aprender('palabra', norm(w), w));
+}
+
+function distancia(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return 9;
+  const m = [];
+  for (let i = 0; i <= a.length; i++) m[i] = [i];
+  for (let j = 0; j <= b.length; j++) m[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+  }
+  return m[a.length][b.length];
+}
+
+// Arregla una palabra mal dictada si se parece mucho a una tuya ya conocida.
+function corregirPalabras(texto) {
+  const conocidas = estado.memoria.filter((m) => m.tipo === 'palabra' && (m.veces || 1) >= 2);
+  if (!conocidas.length) return { texto, cambios: [] };
+  const cambios = [];
+  const salida = texto.replace(/[\wÁÉÍÓÚÑáéíóúñØ-]{5,}/g, (w) => {
+    const nw = norm(w);
+    if (conocidas.some((c) => c.clave === nw)) return w;
+    const cerca = conocidas.find((c) => distancia(nw, c.clave) === 1);
+    if (cerca && cerca.valor.toLowerCase() !== w.toLowerCase()) {
+      cambios.push(`${w} → ${cerca.valor}`);
+      return cerca.valor;
+    }
+    return w;
+  });
+  return { texto: salida, cambios };
 }
 
 // ---------- tareas ----------
@@ -343,7 +420,7 @@ function nuevaCita(pre = {}) {
         }
         const color = tipo.value === 'auto' ? colorPorTexto(titulo.value).id : tipo.value === 'ninguno' ? null : COLORES[tipo.value];
         const lista = avisos.value === '3' ? [1440, 120, 60] : avisos.value === 'norm' ? [] : [Number(avisos.value)];
-        await crearCita({ titulo: titulo.value.trim(), fecha: fecha.value, horaIni: ini.value || null, horaFin: fin.value || null, color, avisos: lista, lugar: lugar.value.trim() });
+        await crearCita({ titulo: titulo.value.trim(), fecha: fecha.value, horaIni: ini.value || null, horaFin: fin.value || null, color, avisos: lista, lugar: lugar.value.trim(), colorManual: tipo.value === 'auto' ? null : color });
       },
     },
   ]);
@@ -352,6 +429,8 @@ function nuevaCita(pre = {}) {
 async function crearCita(datos) {
   try {
     const e = await estado.cuentas.crearEvento(datos);
+    aprenderDeCita(datos);
+    aprenderPalabras(datos.titulo);
     estado.eventos = [...estado.eventos, e].sort((a, b) => a.inicio - b.inicio);
     repintar();
     aviso(`Cita creada: ${datos.titulo} · ${etiquetaDia(datos.fecha).toLowerCase()}${datos.horaIni ? ' a las ' + datos.horaIni : ''}`, {
@@ -598,6 +677,7 @@ async function ejecutarOrden(texto) {
   if (o.tipo === 'tarea') {
     if (!o.titulo) return 'No he entendido qué tarea quieres. Prueba con «tarea cambiar las brocas el viernes».';
     const id = await guardarTarea({ titulo: o.titulo, prioridad: o.prioridad, fecha: o.fecha, hora: o.horaIni || '' });
+    aprenderPalabras(o.titulo);
     const txt = `Tarea creada: ${o.titulo}${o.fecha ? ' · ' + etiquetaDia(o.fecha).toLowerCase() : ''}${o.prioridad === 'alta' ? ' · máxima prioridad' : ''}`;
     aviso(txt, { texto: 'Deshacer', fn: () => almacen.borrar('tareas', id) });
     return txt;
@@ -605,18 +685,27 @@ async function ejecutarOrden(texto) {
   if (o.tipo === 'cita') {
     if (!o.titulo) return 'No he entendido qué cita crear.';
     if (!estado.conectado && estado.modo !== 'demo') return 'Para crear citas tengo que conectarme a Google. Pulsa Conectar arriba.';
+    // Lo que ya sabe de este tipo de cita
+    const lugarSabido = o.lugar || recordado('lugar', o.titulo) || '';
+    const colorSabido = o.color || recordado('color', o.titulo) || null;
     if (!o.horaIni) {
-      estado.pendiente = { tipo: 'cita', datos: { titulo: o.titulo, fecha: o.fecha, avisos: o.avisos, lugar: o.lugar } };
-      return `¿A qué hora es «${o.titulo}»? Dime solo la hora, o pulsa + Cita si prefieres rellenarla.`;
+      const horaSabida = recordado('hora', o.titulo);
+      estado.pendiente = { tipo: 'cita', datos: { titulo: o.titulo, fecha: o.fecha, avisos: o.avisos, lugar: lugarSabido, color: colorSabido }, horaSugerida: horaSabida };
+      return horaSabida
+        ? `¿A qué hora es «${o.titulo}»? La última vez fue a las ${horaSabida}: dime «sí» y la pongo así, o dame otra hora.`
+        : `¿A qué hora es «${o.titulo}»? Dime solo la hora.`;
     }
-    const e = await crearCita({ titulo: o.titulo, fecha: o.fecha, horaIni: o.horaIni, horaFin: o.horaFin, color: o.color, avisos: o.avisos, lugar: o.lugar });
+    const e = await crearCita({ titulo: o.titulo, fecha: o.fecha, horaIni: o.horaIni, horaFin: o.horaFin, color: colorSabido, avisos: o.avisos, lugar: lugarSabido });
     if (!e) return 'No he podido crear la cita.';
-    return `Cita creada: ${o.titulo} · ${etiquetaDia(o.fecha).toLowerCase()} a las ${o.horaIni}${o.lugar ? ' en ' + o.lugar : ''}${o.avisos && o.avisos.length ? ` · ${o.avisos.length} aviso${o.avisos.length > 1 ? 's' : ''}` : ''}`;
+    const recuerdo = !o.lugar && lugarSabido ? ' (el sitio de siempre)' : '';
+    return `Cita creada: ${o.titulo} · ${etiquetaDia(o.fecha).toLowerCase()} a las ${o.horaIni}${lugarSabido ? ' en ' + lugarSabido + recuerdo : ''}${o.avisos && o.avisos.length ? ` · ${o.avisos.length} aviso${o.avisos.length > 1 ? 's' : ''}` : ''}`;
   }
   if (o.tipo === 'correo') {
     if (!estado.conectado && estado.modo !== 'demo') return 'Para enviar correos tengo que conectarme a Google.';
-    ventanaCorreo({ para: o.para, asunto: o.asunto, cuerpo: o.cuerpo });
-    return `Te he preparado el correo${o.para ? ' para ' + o.para : ''}. Repásalo y pulsa Enviar.`;
+    const datos = { para: o.para, asunto: o.asunto, cuerpo: o.cuerpo };
+    estado.pendiente = { tipo: 'correo', datos };
+    if (!datos.para) return 'Tengo el correo preparado, pero ¿a qué dirección lo mando?';
+    return `${textoCorreo(datos)}\n\n¿Lo envío? Dime «sí», o «no» para dejarlo. También puedes decirme «asunto: …» o «cuerpo: …» para cambiarlo.`;
   }
   if (o.tipo === 'ubicacion') {
     if (!estado.conectado && estado.modo !== 'demo') return 'Para cambiar citas tengo que conectarme a Google.';
@@ -629,6 +718,7 @@ async function ejecutarOrden(texto) {
   if (o.tipo === 'nota') {
     const id = almacen.nuevoId();
     await almacen.guardar('notas', id, { tema: o.tema, texto: o.texto, creada: new Date().toISOString() });
+    aprenderPalabras(`${o.tema} ${o.texto}`);
     const txt = `Nota guardada${o.tema ? ' en ' + o.tema : ''}: ${o.texto}`;
     aviso(`Nota guardada${o.tema ? ' en ' + o.tema : ''}`, { texto: 'Deshacer', fn: () => almacen.borrar('notas', id) });
     return txt;
@@ -667,6 +757,25 @@ async function ejecutarOrden(texto) {
 }
 
 // ---------- chat ----------
+function textoCorreo(d) {
+  return `Para: ${d.para || '(falta)'}\nAsunto: ${d.asunto || '(sin asunto)'}\n\n${d.cuerpo || '(vacío)'}`;
+}
+
+async function enviarPendiente(d) {
+  try {
+    await estado.cuentas.enviarCorreo({ para: d.para, asunto: d.asunto || '(sin asunto)', cuerpo: d.cuerpo || '' });
+    aprenderPalabras(`${d.asunto} ${d.cuerpo}`);
+    return `Correo enviado a ${d.para}.`;
+  } catch (err) {
+    if (err.estado === 403 || /scope|permis/i.test(err.message)) {
+      estado.conectado = false;
+      repintar();
+      return 'Me falta el permiso para enviar. Entra en ⚙ Ajustes → Volver a conectar Google y acepta «Enviar correo en tu nombre». Luego repítemelo.';
+    }
+    return `No he podido enviarlo: ${err.message}`;
+  }
+}
+
 const AYUDA = [
   'Esto es lo que sé hacer:',
   '• Tareas: «tarea urgente llamar a Stuart mañana», «hecha tarea brocas», «borra la tarea del postprocesador».',
@@ -751,18 +860,61 @@ async function apuntarChat(rol, texto) {
   }
 }
 
-async function procesarMensaje(texto) {
-  await apuntarChat('yo', texto);
+async function procesarMensaje(textoOriginal) {
+  await apuntarChat('yo', textoOriginal);
+  const arreglo = corregirPalabras(textoOriginal);
+  const texto = arreglo.texto;
+  const nota = arreglo.cambios.length ? `\n(He entendido: ${arreglo.cambios.join(', ')})` : '';
   let respuesta;
   let informativa = false;
   try {
+    // ¿Estaba esperando que confirmaras un correo?
+    if (estado.pendiente && estado.pendiente.tipo === 'correo') {
+      const d = estado.pendiente.datos;
+      const tn = norm(texto).trim();
+      const email = (/[\w.+-]+@[\w-]+\.[\w.-]+/.exec(texto) || [''])[0];
+      const mAs = /^(?:el\s+)?asunto\s*:?\s*(.+)$/i.exec(texto.trim());
+      const mCu = /^(?:el\s+)?(?:cuerpo|mensaje|texto)\s*:?\s*(.+)$/i.exec(texto.trim());
+      if (/^(si|sí|vale|ok|okey|dale|adelante|envia|envialo|enviala|confirmo|correcto|perfecto)\b/.test(tn)) {
+        estado.pendiente = null;
+        respuesta = d.para ? await enviarPendiente(d) : 'Me falta la dirección. ¿A quién se lo mando?';
+        if (!d.para) estado.pendiente = { tipo: 'correo', datos: d };
+        await apuntarChat('el', respuesta);
+        return respuesta;
+      }
+      if (/^(no|cancela|dejalo|dejalo ya|nada|olvidalo)\b/.test(tn)) {
+        estado.pendiente = null;
+        respuesta = 'Vale, no lo envío.';
+        await apuntarChat('el', respuesta);
+        return respuesta;
+      }
+      if (mAs || mCu || email) {
+        if (mAs) d.asunto = mAs[1].trim().replace(/^["«]|["»]$/g, '');
+        if (mCu) d.cuerpo = mCu[1].trim().replace(/^["«]|["»]$/g, '');
+        if (email) d.para = email;
+        respuesta = `${textoCorreo(d)}\n\n¿Lo envío?`;
+        await apuntarChat('el', respuesta);
+        if (estado.pestana !== 'chat') cambiarPestana('chat');
+        return respuesta;
+      }
+      estado.pendiente = null;
+    }
     // ¿Estaba esperando un dato que faltaba?
     if (estado.pendiente && estado.pendiente.tipo === 'cita') {
+      const sugerida = estado.pendiente.horaSugerida;
+      if (sugerida && /^(si|sí|vale|ok|eso|igual|como siempre|la misma|lo mismo)\b/.test(norm(texto).trim())) {
+        const d = estado.pendiente.datos;
+        estado.pendiente = null;
+        const e = await crearCita({ ...d, horaIni: sugerida });
+        respuesta = e ? `Cita creada: ${d.titulo} · ${etiquetaDia(d.fecha).toLowerCase()} a las ${sugerida}${d.lugar ? ' en ' + d.lugar : ''}` : 'No he podido crear la cita.';
+        await apuntarChat('el', respuesta);
+        return respuesta;
+      }
       const extra = parseSoloHoraFecha(texto);
       if (extra.horaIni) {
         const d = estado.pendiente.datos;
         estado.pendiente = null;
-        const e = await crearCita({ ...d, fecha: extra.fecha || d.fecha, horaIni: extra.horaIni, horaFin: extra.horaFin, color: colorPorTexto(d.titulo).id });
+        const e = await crearCita({ ...d, fecha: extra.fecha || d.fecha, horaIni: extra.horaIni, horaFin: extra.horaFin, color: d.color || colorPorTexto(d.titulo).id });
         respuesta = e
           ? `Cita creada: ${d.titulo} · ${etiquetaDia(extra.fecha || d.fecha).toLowerCase()} a las ${extra.horaIni}`
           : 'No he podido crear la cita.';
@@ -790,8 +942,9 @@ async function procesarMensaje(texto) {
     respuesta = `Algo ha fallado: ${err.message}`;
     informativa = true;
   }
+  respuesta += nota;
   await apuntarChat('el', respuesta);
-  if (informativa && estado.pestana !== 'chat') cambiarPestana('chat');
+  if ((informativa || nota) && estado.pestana !== 'chat') cambiarPestana('chat');
   return respuesta;
 }
 
@@ -1012,6 +1165,21 @@ function abrirAjustes() {
       'Notification' in window ? h('button', { class: 'btn', type: 'button', onclick: async () => { const r = await Notification.requestPermission(); aviso(r === 'granted' ? 'Avisos activados' : 'Avisos no permitidos'); } }, 'Activar avisos de citas (15 min antes)') : null,
       h('button', { class: 'btn', type: 'button', onclick: importarTareasIniciales }, 'Importar las 9 tareas iniciales'),
       h('button', { class: 'btn', type: 'button', onclick: () => location.reload() }, 'Recargar la app')),
+    estado.memoria.length
+      ? h('div', null,
+        h('label', { class: 'campo' }, `Lo que he aprendido (${estado.memoria.length})`),
+        estado.memoria
+          .filter((m) => m.tipo !== 'palabra')
+          .slice(0, 15)
+          .map((m) => h('div', { class: 'fila' },
+            h('div', { class: 'cuerpo' },
+              h('div', { class: 'titulo' }, `${m.clave}: ${m.tipo === 'color' ? 'color propio' : m.valor}`),
+              h('div', { class: 'meta' }, `${m.tipo === 'lugar' ? 'Lugar' : m.tipo === 'hora' ? 'Hora habitual' : 'Color'} · ${m.veces || 1} ${(m.veces || 1) === 1 ? 'vez' : 'veces'}`)),
+            h('button', { class: 'btn pequeno', type: 'button', onclick: (e) => { almacen.borrar('memoria', m.id); e.target.closest('.fila').remove(); } }, 'Olvidar'))),
+        estado.memoria.some((m) => m.tipo === 'palabra')
+          ? h('p', { class: 'suave' }, `Y ${estado.memoria.filter((m) => m.tipo === 'palabra').length} palabras tuyas (nombres, referencias y máquinas).`)
+          : null)
+      : null,
     estado.ocultos.length
       ? h('div', null,
         h('label', { class: 'campo' }, `Remitentes ocultos (${estado.ocultos.length})`),
@@ -1064,6 +1232,7 @@ function suscribirTodo() {
     almacen.suscribir('notas', (l) => { estado.notas = l; repintar(); }),
     almacen.suscribir('ocultos', (l) => { estado.ocultos = l; repintar(); }),
     almacen.suscribir('chat', (l) => { estado.chat = l; repintar(); }),
+    almacen.suscribir('memoria', (l) => { estado.memoria = l; }),
   ];
 }
 
