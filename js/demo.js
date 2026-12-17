@@ -38,7 +38,7 @@ export async function eventos(desde, hasta) {
   return leer().filter((e) => e.fin >= desde && e.inicio <= hasta).sort((x, y) => x.inicio - y.inicio);
 }
 
-export async function crearEvento({ titulo, fecha, horaIni, horaFin, color }) {
+export async function crearEvento({ titulo, fecha, horaIni, horaFin, color, lugar }) {
   const lista = leer();
   const [y, m, d] = fecha.split('-').map(Number);
   const [hi, mi] = (horaIni || '00:00').split(':').map(Number);
@@ -48,7 +48,7 @@ export async function crearEvento({ titulo, fecha, horaIni, horaFin, color }) {
     const [hf, mf] = horaFin.split(':').map(Number);
     fin = new Date(y, m - 1, d, hf, mf);
   }
-  const e = { id: `demo-${Date.now()}`, titulo, inicio: ini.toISOString(), fin: fin.toISOString(), todoElDia: !horaIni, color: color || null, lugar: '', enlace: '' };
+  const e = { id: `demo-${Date.now()}`, titulo, inicio: ini.toISOString(), fin: fin.toISOString(), todoElDia: !horaIni, color: color || null, lugar: lugar || '', enlace: '' };
   lista.push(e);
   escribir(lista);
   return { ...e, inicio: ini, fin };

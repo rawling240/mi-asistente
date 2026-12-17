@@ -57,6 +57,14 @@ export function parseOrden(texto, ahora = new Date()) {
   // Artículo suelto que quede delante ("un evento", "una cita")
   buscar(/^(?:un|una|el|la|lo|los|las)\s+/);
 
+  // Lo que va entre comillas es el nombre, y nada más
+  let tituloCitado = '';
+  const mComillas = /["“”«»]([^"“”«»]{2,80})["“”«»]/.exec(t);
+  if (mComillas) {
+    tituloCitado = mComillas[1].trim();
+    for (let i = mComillas.index; i < mComillas.index + mComillas[0].length; i++) usado[i] = true;
+  }
+
   const kTarea = buscar(/^(?:en la lista\s+)?(tarea|pendiente|recordatorio)\b/);
   // "en el calendario", "en mi agenda"… y las palabras "cita" o "evento" en cualquier sitio
   const enCalendario = buscar(/\b(?:en|a|al)\s+(?:el\s+|la\s+|mi\s+)?(?:calendario|agenda)\b/);
@@ -152,6 +160,26 @@ export function parseOrden(texto, ahora = new Date()) {
     horaFin = horaDe(new Date(2000, 0, 1, hh, mm + duracion));
   }
 
+  // Sin decir "cita" ni "calendario": si hay hora y el texto suena a cita, la tratamos como cita
+  if (tipo === 'tarea' && !kTarea && horaIni && (pistaCita || /\bquedamos\b/.test(n))) tipo = 'cita';
+  // --- ubicación (solo en citas): lo que sigue a «ubicación», «lugar», «sitio», «dirección» o «en» ---
+  let lugar = '';
+  if (tipo === 'cita') {
+    const indices = [];
+    let libre = '';
+    for (let i = 0; i < t.length; i++) if (!usado[i]) { indices.push(i); libre += t[i]; }
+    const nl = norm(libre);
+    const mu = /(?:^|[\s,;.])(?:ubicacion|lugar|sitio|direccion)\s*:?\s*(?:en\s+|es\s+)?(.+)$/.exec(nl)
+      || /(?:^|[\s,;.])en\s+(.+)$/.exec(nl);
+    if (mu && mu[1].trim().length > 2) {
+      const desde = mu.index + mu[0].length - mu[1].length;
+      lugar = libre.slice(desde).trim()
+        .replace(/^[«"'(]+|[»"').,;]+$/g, '')
+        .replace(/^(?:el|la|los|las)\s+/i, '');
+      for (let k = mu.index; k < libre.length; k++) usado[indices[k]] = true;
+    }
+  }
+
   // --- título ---
   let titulo = '';
   for (let i = 0; i < t.length; i++) if (!usado[i]) titulo += t[i];
@@ -162,10 +190,9 @@ export function parseOrden(texto, ahora = new Date()) {
     .replace(/\s{2,}/g, ' ')
     .trim();
   titulo = titulo.replace(/^[«"'¡¿(]+|[»"')!?.]+$/g, '').trim();
+  if (tituloCitado) titulo = tituloCitado;
   titulo = mayus(titulo);
 
-  // Sin decir "cita" ni "calendario": si hay hora y el texto suena a cita, la tratamos como cita
-  if (tipo === 'tarea' && !kTarea && horaIni && (pistaCita || /\bquedamos\b/.test(n))) tipo = 'cita';
   if (tipo === 'cita' && !fecha) fecha = hoy;
 
   const color = colorPorTexto(titulo);
@@ -177,6 +204,7 @@ export function parseOrden(texto, ahora = new Date()) {
     horaIni,
     horaFin,
     avisos,
+    lugar,
     color: color.id,
     colorClave: color.clave,
   };

@@ -248,7 +248,11 @@ function filaEvento(e, conBorrar) {
     h('div', { class: 'hora' }, e.todoElDia ? 'Día' : horaDe(e.inicio)),
     h('div', { class: 'cuerpo' },
       h('div', { class: 'titulo' }, e.titulo),
-      h('div', { class: 'meta' }, e.todoElDia ? 'Todo el día' : `${horaDe(e.inicio)} – ${horaDe(e.fin)}`, e.lugar ? ` · ${e.lugar}` : ''),
+      h('div', { class: 'meta' }, e.todoElDia ? 'Todo el día' : `${horaDe(e.inicio)} – ${horaDe(e.fin)}`),
+      e.lugar
+        ? h('div', { class: 'meta' },
+          h('a', { class: 'enlace', href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.lugar)}`, target: '_blank', rel: 'noopener noreferrer' }, `📍 ${e.lugar}`))
+        : null,
       conBorrar
         ? h('div', { class: 'acciones' },
           h('button', { class: 'btn pequeno peligro', type: 'button', onclick: () => borrarCita(e) }, 'Borrar'))
@@ -292,11 +296,13 @@ function nuevaCita(pre = {}) {
     h('option', { value: '60' }, '1 hora antes'),
     h('option', { value: '3' }, '3 avisos: 1 día, 2 h y 1 h antes'));
   if (pre.avisos && pre.avisos.length) avisos.value = pre.avisos.length >= 3 ? '3' : String(pre.avisos[0]) === '60' ? '60' : '15';
+  const lugar = h('input', { type: 'text', value: pre.lugar || '', placeholder: 'Opcional: dónde es' });
   const contenido = h('div', null,
     h('label', { class: 'campo' }, 'Cita'), titulo,
     h('div', { class: 'dos-col' },
       h('div', null, h('label', { class: 'campo' }, 'Día'), fecha),
       h('div', null, h('label', { class: 'campo' }, 'Color'), tipo)),
+    h('label', { class: 'campo' }, 'Lugar'), lugar,
     h('div', { class: 'dos-col' },
       h('div', null, h('label', { class: 'campo' }, 'Hora de inicio (vacío = todo el día)'), ini),
       h('div', null, h('label', { class: 'campo' }, 'Hora de fin (vacío = 1 hora)'), fin)),
@@ -313,7 +319,7 @@ function nuevaCita(pre = {}) {
         }
         const color = tipo.value === 'auto' ? colorPorTexto(titulo.value).id : tipo.value === 'ninguno' ? null : COLORES[tipo.value];
         const lista = avisos.value === '3' ? [1440, 120, 60] : avisos.value === 'norm' ? [] : [Number(avisos.value)];
-        await crearCita({ titulo: titulo.value.trim(), fecha: fecha.value, horaIni: ini.value || null, horaFin: fin.value || null, color, avisos: lista });
+        await crearCita({ titulo: titulo.value.trim(), fecha: fecha.value, horaIni: ini.value || null, horaFin: fin.value || null, color, avisos: lista, lugar: lugar.value.trim() });
       },
     },
   ]);
@@ -532,10 +538,10 @@ async function ejecutarOrden(texto) {
     // Sin hora no se crea a ciegas: se abre la ventana de cita ya rellenada.
     if (!o.horaIni) {
       aviso('Falta la hora: completa la cita.');
-      nuevaCita({ titulo: o.titulo, fecha: o.fecha, avisos: o.avisos });
+      nuevaCita({ titulo: o.titulo, fecha: o.fecha, avisos: o.avisos, lugar: o.lugar });
       return;
     }
-    await crearCita({ titulo: o.titulo, fecha: o.fecha, horaIni: o.horaIni, horaFin: o.horaFin, color: o.color, avisos: o.avisos });
+    await crearCita({ titulo: o.titulo, fecha: o.fecha, horaIni: o.horaIni, horaFin: o.horaFin, color: o.color, avisos: o.avisos, lugar: o.lugar });
   } else if (o.tipo === 'nota') {
     const id = almacen.nuevoId();
     await almacen.guardar('notas', id, { tema: o.tema, texto: o.texto, creada: new Date().toISOString() });
