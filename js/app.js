@@ -1337,6 +1337,7 @@ function configurarDictado() {
 // Google solo renueva el permiso dentro de un gesto tuyo, así que se aprovecha
 // el primer toque o clic que des en la app después de que caduque.
 let esperandoGesto = false;
+let siguienteIntento = 0;
 function vigilarPermisoGoogle() {
   const intentar = (ev) => {
     esperandoGesto = false;
@@ -1351,11 +1352,13 @@ function vigilarPermisoGoogle() {
       estado.conectado = true;
       await cargarGoogle();
     } else {
-      armar();
+      // Si Google no lo ha dado, no se vuelve a intentar hasta dentro de 10 minutos,
+      // para no abrir una ventanita cada vez que tocas la pantalla
+      siguienteIntento = Date.now() + 10 * 60000;
     }
   };
   const armar = () => {
-    if (esperandoGesto) return;
+    if (esperandoGesto || Date.now() < siguienteIntento) return;
     esperandoGesto = true;
     document.addEventListener('pointerdown', intentar, { once: true, capture: true });
     document.addEventListener('keydown', intentar, { once: true, capture: true });
