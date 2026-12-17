@@ -3,7 +3,9 @@ import { h, vaciar, aviso, ventana, iso, hoyIso, deIso, sumarDias, fechaLarga, e
 import * as almacen from './store.js';
 import * as google from './google.js';
 import * as demo from './demo.js';
-import { parseOrden, parsePregunta, parseSoloHoraFecha, coincide, resumenDia, analizarCorreo, colorPorTexto } from './ia.js';
+import { parseOrden, parsePregunta, parseSoloHoraFecha, esClaro, coincide, resumenDia, analizarCorreo, colorPorTexto } from './ia.js';
+import * as ia from './ia-local.js';
+import * as red from './internet.js';
 import { TAREAS_INICIALES } from './semilla.js';
 import { COLORES } from './config.js';
 
@@ -30,6 +32,8 @@ const estado = {
   chat: [],
   memoria: [],
   pendiente: null,
+  pensando: false,
+  progresoIA: '',
   cancelar: [],
   repintarPendiente: false,
 };
@@ -686,7 +690,7 @@ async function ejecutarOrden(texto) {
     if (!o.titulo) return 'No he entendido qué cita crear.';
     if (!estado.conectado && estado.modo !== 'demo') return 'Para crear citas tengo que conectarme a Google. Pulsa Conectar arriba.';
     // Lo que ya sabe de este tipo de cita
-    const lugarSabido = o.lugar || recordado('lugar', o.titulo) || '';
+    const lugarSabido = (o.lugar ? await mejorarLugar(o.lugar) : '') || recordado('lugar', o.titulo) || '';
     const colorSabido = o.color || recordado('color', o.titulo) || null;
     if (!o.horaIni) {
       const horaSabida = recordado('hora', o.titulo);
@@ -790,8 +794,36 @@ function listaEventosTexto(l) {
   return l.map((e) => `• ${e.todoElDia ? 'Todo el día' : horaDe(e.inicio)} · ${e.titulo}${e.lugar ? ' (' + e.lugar + ')' : ''}`).join('\n');
 }
 
-function responderPregunta(p) {
+async function responderPregunta(p) {
   const hoy = hoyIso();
+  if (p.sobre === 'lugar') {
+    try {
+      const l = await red.buscarLugar(p.consulta);
+      if (!l.length) return `No encuentro «${p.consulta}» en el mapa. Prueba añadiendo el pueblo.`;
+      return `He encontrado ${l.length === 1 ? 'esto' : 'estos sitios'}:\n${l.map((x) => `📍 ${x.direccion}\n${x.maps}`).join('\n')}\n(Datos de © OpenStreetMap)`;
+    } catch (err) {
+      return `No he podido buscar en el mapa: ${err.message}`;
+    }
+  }
+  if (p.sobre === 'tiempo') {
+    try {
+      const t = await red.tiempo(p.consulta, p.fecha);
+      if (t.fueraDeRango) return 'Solo tengo la previsión de las dos próximas semanas.';
+      return `${etiquetaDia(t.fecha)} en ${t.sitio}: ${t.cielo}, entre ${t.min} y ${t.max} °C, ${t.lluvia ?? 0} % de probabilidad de lluvia y viento de hasta ${t.viento} km/h.`;
+    } catch (err) {
+      return `No he podido consultar el tiempo: ${err.message}`;
+    }
+  }
+  if (p.sobre === 'saber') {
+    try {
+      const w = await red.saber(p.consulta);
+      if (!w || !w.resumen) return `No encuentro nada claro sobre «${p.consulta}» en la Wikipedia.`;
+      const corto = w.resumen.length > 600 ? w.resumen.slice(0, 600).replace(/\s+\S*$/, '') + '…' : w.resumen;
+      return `${w.titulo}: ${corto}\nMás en la Wikipedia: ${w.enlace}`;
+    } catch (err) {
+      return `No he podido buscarlo: ${err.message}`;
+    }
+  }
   if (p.sobre === 'saludo') {
     return resumenDia({
       eventosHoy: eventosDelDia(hoy),
@@ -860,6 +892,149 @@ async function apuntarChat(rol, texto) {
   }
 }
 
+// ---------- IA local ----------
+let ultimoPintadoIA = 0;
+function progresoIA(texto, fraccion) {
+  const pct = fraccion ? ` ${Math.round(fraccion * 100)} %` : '';
+  estado.progresoIA = `${String(texto).split('.')[0].slice(0, 80)}${pct}`;
+  if (Date.now() - ultimoPintadoIA > 600) {
+    ultimoPintadoIA = Date.now();
+    repintar();
+  }
+}
+
+const GENERICAS = new Set(['restaurante', 'bar', 'cafeteria', 'cafe', 'hotel', 'clinica', 'hospital', 'centro', 'calle', 'avenida', 'plaza', 'playa', 'sala', 'oficina', 'tienda', 'casa', 'colegio', 'instituto', 'ayuntamiento', 'taller', 'san', 'santa', 'dental', 'medico']);
+
+// Si el lugar es un sitio con nombre (Krokante, IMED…), busca su dirección real en el mapa.
+async function mejorarLugar(lugar) {
+  if (!lugar || /\d/.test(lugar)) return lugar;
+  const distintivas = norm(lugar).split(/\s+/).filter((w) => w.length >= 4 && !GENERICAS.has(w));
+  if (!distintivas.length) return lugar;
+  const r = await red.resolverLugar(lugar);
+  if (!r) return lugar;
+  const nombre = norm(r.nombre);
+  return distintivas.some((w) => nombre.includes(w)) ? r.direccion : lugar;
+}
+
+function describirAccion(x) {
+  if (x.tipo === 'tarea') return `Tarea: ${x.titulo}${x.fecha ? ' · ' + etiquetaDia(x.fecha).toLowerCase() : ''}${x.prioridad === 'alta' ? ' · máxima prioridad' : ''}`;
+  if (x.tipo === 'cita') return `Cita: ${x.titulo} · ${etiquetaDia(x.fecha).toLowerCase()}${x.horaIni ? ' a las ' + x.horaIni : ''}${x.lugar ? ' · ' + x.lugar : ''}`;
+  if (x.tipo === 'nota') return `Nota${x.tema ? ' (' + x.tema + ')' : ''}: ${x.texto}`;
+  return '';
+}
+
+async function ejecutarAccionIA(x) {
+  if (x.tipo === 'tarea') {
+    const id = await guardarTarea({ titulo: x.titulo, prioridad: x.prioridad || 'normal', fecha: x.fecha || '' });
+    aprenderPalabras(x.titulo);
+    aviso(`Tarea creada: ${x.titulo}`, { texto: 'Deshacer', fn: () => almacen.borrar('tareas', id) });
+    return `Hecho. ${describirAccion(x)}`;
+  }
+  if (x.tipo === 'cita') {
+    if (!estado.conectado && estado.modo !== 'demo') return 'Para crear citas tengo que conectarme a Google.';
+    const e = await crearCita({ titulo: x.titulo, fecha: x.fecha, horaIni: x.horaIni, horaFin: null, lugar: x.lugar, color: recordado('color', x.titulo) || colorPorTexto(x.titulo).id, avisos: [] });
+    return e ? `Hecho. ${describirAccion(x)}` : 'No he podido crear la cita.';
+  }
+  if (x.tipo === 'nota') {
+    const id = almacen.nuevoId();
+    await almacen.guardar('notas', id, { tema: x.tema || '', texto: x.texto, creada: new Date().toISOString() });
+    return `Hecho. ${describirAccion(x)}`;
+  }
+  return 'No sé hacer eso todavía.';
+}
+
+// La IA traduce la frase a una acción; aquí se convierte en algo que la app sabe hacer.
+async function accionDeIA(a, texto) {
+  const fh = (cuando, hora) => parseSoloHoraFecha(`${cuando || ''} ${hora ? 'a las ' + hora.replace(/^a las\s+/i, '') : ''}`.trim());
+  switch (a.accion) {
+    case 'charla':
+      return a.respuesta || '¡Aquí estoy! Escribe «ayuda» si quieres ver lo que sé hacer.';
+    case 'pregunta_agenda': {
+      const f = fh(a.cuando).fecha || hoyIso();
+      return responderPregunta({ sobre: 'agenda', fecha: f });
+    }
+    case 'pregunta_tareas':
+      return responderPregunta({ sobre: 'tareas', fecha: fh(a.cuando).fecha });
+    case 'pregunta_correo':
+      return responderPregunta({ sobre: 'correo' });
+    case 'buscar_lugar':
+      return responderPregunta({ sobre: 'lugar', consulta: a.consulta || a.lugar || texto });
+    case 'tiempo':
+      return responderPregunta({ sobre: 'tiempo', consulta: a.consulta || '', fecha: fh(a.cuando).fecha || hoyIso() });
+    case 'saber':
+      return responderPregunta({ sobre: 'saber', consulta: a.consulta || texto });
+    case 'correo': {
+      const datos = { para: (/[\w.+-]+@[\w-]+\.[\w.-]+/.exec(`${a.para} ${texto}`) || [''])[0], asunto: a.asunto || '', cuerpo: a.cuerpo || '' };
+      estado.pendiente = { tipo: 'correo', datos };
+      if (!datos.para) return 'Te preparo el correo, pero ¿a qué dirección lo mando?';
+      return `${textoCorreo(datos)}\n\n¿Lo envío?`;
+    }
+    case 'cita': {
+      const x = fh(a.cuando, a.hora);
+      const titulo = mayus(a.titulo || texto.slice(0, 60));
+      const lugar = a.lugar ? await mejorarLugar(a.lugar) : recordado('lugar', titulo) || '';
+      const fecha = x.fecha || hoyIso();
+      if (!x.horaIni) {
+        const horaSabida = recordado('hora', titulo);
+        estado.pendiente = { tipo: 'cita', datos: { titulo, fecha, lugar, avisos: [], color: recordado('color', titulo) }, horaSugerida: horaSabida };
+        return horaSabida ? `Entiendo que es una cita: «${titulo}», ${etiquetaDia(fecha).toLowerCase()}. ¿A las ${horaSabida} como la última vez? Dime «sí» u otra hora.` : `Entiendo que es una cita: «${titulo}», ${etiquetaDia(fecha).toLowerCase()}. ¿A qué hora?`;
+      }
+      const accion = { tipo: 'cita', titulo, fecha, horaIni: x.horaIni, lugar };
+      estado.pendiente = { tipo: 'ia', accion };
+      return `He entendido esto:\n${describirAccion(accion)}\n¿Lo hago? (sí / no)`;
+    }
+    case 'nota': {
+      const accion = { tipo: 'nota', tema: mayus(a.titulo || ''), texto: a.cuerpo || texto };
+      estado.pendiente = { tipo: 'ia', accion };
+      return `He entendido esto:\n${describirAccion(accion)}\n¿La guardo? (sí / no)`;
+    }
+    default: {
+      const accion = { tipo: 'tarea', titulo: mayus(a.titulo || texto.slice(0, 80)), fecha: fh(a.cuando).fecha, prioridad: a.prioridad === 'alta' ? 'alta' : 'normal' };
+      estado.pendiente = { tipo: 'ia', accion };
+      return `He entendido esto:\n${describirAccion(accion)}\n¿Lo apunto? (sí / no)`;
+    }
+  }
+}
+
+async function consultarIA(texto) {
+  estado.pensando = true;
+  estado.progresoIA = ia.cargada() ? 'Pensando…' : 'Preparando la IA (la primera vez tarda un poco)…';
+  repintar();
+  try {
+    const a = await ia.interpretar(texto, progresoIA);
+    estado.progresoIA = 'Pensando…';
+    return await accionDeIA(a, texto);
+  } catch (err) {
+    console.error('IA', err);
+    // Si la IA falla, las reglas de siempre
+    const r = await ejecutarOrden(texto);
+    return `${r}\n(La IA no ha podido: ${err.message})`;
+  } finally {
+    estado.pensando = false;
+    estado.progresoIA = '';
+    repintar();
+  }
+}
+
+async function activarIA(pref) {
+  ia.guardarPreferencia(pref);
+  cambiarPestana('chat');
+  await apuntarChat('el', pref === 'nano' ? 'Preparo la IA de Chrome…' : `Descargo la IA ${ia.MODELOS_IA[pref].nombre.toLowerCase()} (${ia.MODELOS_IA[pref].tamano}, solo esta vez). Puedes seguir usando la app mientras.`);
+  estado.pensando = true;
+  repintar();
+  try {
+    await ia.cargar(pref, progresoIA);
+    await apuntarChat('el', 'IA lista. Ahora, cuando no entienda una frase con las reglas, se la paso a ella y te pido confirmación antes de hacer nada.');
+  } catch (err) {
+    ia.guardarPreferencia('off');
+    await apuntarChat('el', `No he podido activar la IA en este dispositivo: ${err.message}`);
+  } finally {
+    estado.pensando = false;
+    estado.progresoIA = '';
+    repintar();
+  }
+}
+
 async function procesarMensaje(textoOriginal) {
   await apuntarChat('yo', textoOriginal);
   const arreglo = corregirPalabras(textoOriginal);
@@ -868,6 +1043,24 @@ async function procesarMensaje(textoOriginal) {
   let respuesta;
   let informativa = false;
   try {
+    // ¿Estaba esperando que confirmaras lo que entendió la IA?
+    if (estado.pendiente && estado.pendiente.tipo === 'ia') {
+      const tn = norm(texto).trim();
+      const accion = estado.pendiente.accion;
+      if (/^(si|sí|vale|ok|okey|dale|adelante|hazlo|apuntalo|guardala|correcto|perfecto)\b/.test(tn)) {
+        estado.pendiente = null;
+        respuesta = await ejecutarAccionIA(accion);
+        await apuntarChat('el', respuesta);
+        return respuesta;
+      }
+      if (/^(no|cancela|dejalo|nada|olvidalo)\b/.test(tn)) {
+        estado.pendiente = null;
+        respuesta = 'Vale, no hago nada.';
+        await apuntarChat('el', respuesta);
+        return respuesta;
+      }
+      estado.pendiente = null;
+    }
     // ¿Estaba esperando que confirmaras un correo?
     if (estado.pendiente && estado.pendiente.tipo === 'correo') {
       const d = estado.pendiente.datos;
@@ -931,7 +1124,11 @@ async function procesarMensaje(textoOriginal) {
     }
     const p = parsePregunta(texto);
     if (p) {
-      respuesta = responderPregunta(p);
+      respuesta = await responderPregunta(p);
+      informativa = true;
+    } else if (ia.activa() && parseOrden(texto).tipo === 'tarea' && !esClaro(texto)) {
+      // Las reglas no lo tienen claro: que lo interprete la IA
+      respuesta = await consultarIA(texto);
       informativa = true;
     } else {
       respuesta = await ejecutarOrden(texto);
@@ -948,6 +1145,23 @@ async function procesarMensaje(textoOriginal) {
   return respuesta;
 }
 
+// Convierte las direcciones web del texto en enlaces que se pueden tocar (sin usar HTML).
+function conEnlaces(texto) {
+  const partes = [];
+  let ultimo = 0;
+  const re = /https?:\/\/[^\s)]+/g;
+  let m;
+  while ((m = re.exec(texto))) {
+    if (m.index > ultimo) partes.push(texto.slice(ultimo, m.index));
+    const url = m[0];
+    const corto = url.includes('google.com/maps') ? 'Abrir en Maps' : url.includes('wikipedia.org') ? 'Abrir en la Wikipedia' : url.replace(/^https?:\/\//, '').slice(0, 40);
+    partes.push(h('a', { class: 'enlace', href: url, target: '_blank', rel: 'noopener noreferrer' }, corto));
+    ultimo = m.index + url.length;
+  }
+  if (ultimo < texto.length) partes.push(texto.slice(ultimo));
+  return partes;
+}
+
 function vistaChat() {
   const msgs = [...estado.chat].sort((a, b) => (a.creado || '').localeCompare(b.creado || '')).slice(-60);
   const caja = h('section', { class: 'tarjeta' },
@@ -955,9 +1169,10 @@ function vistaChat() {
     h('div', { class: 'chat' },
       msgs.length
         ? msgs.map((m) => h('div', { class: `msg ${m.rol === 'yo' ? 'yo' : 'el'}` },
-          m.texto,
-          h('span', { class: 'hora' }, (m.creado || '').slice(11, 16))))
-        : h('p', { class: 'vacio' }, 'Escríbeme arriba lo que necesites: «¿qué tengo mañana?», «tarea comprar brocas», «cita dentista el jueves a las 17:30»… Escribe «ayuda» para ver todo lo que sé hacer.')));
+          conEnlaces(m.texto),
+          h('span', { class: 'hora' }, horaDe(new Date(m.creado || Date.now())))))
+        : h('p', { class: 'vacio' }, 'Escríbeme arriba lo que necesites: «¿qué tengo mañana?», «tarea comprar brocas», «cita dentista el jueves a las 17:30»… Escribe «ayuda» para ver todo lo que sé hacer.'),
+      estado.pensando ? h('div', { class: 'msg el pensando' }, estado.progresoIA || 'Pensando…') : null));
   setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 60);
   return [caja];
 }
@@ -1156,6 +1371,37 @@ function vigilarCitas() {
 }
 
 // ---------- ajustes ----------
+function seccionIA() {
+  const caja = h('div', null, h('label', { class: 'campo' }, 'Inteligencia artificial (dentro del dispositivo, gratis)'));
+  const estadoTxt = h('p', { class: 'suave' }, 'Comprobando qué admite este dispositivo…');
+  const botones = h('div', { style: 'display:grid;gap:8px;margin-top:8px' });
+  caja.append(estadoTxt, botones);
+  const pref = ia.preferencia();
+  ia.comprobar().then((d) => {
+    const nanoOk = ['available', 'downloadable', 'downloading'].includes(d.nano);
+    const actual = pref === 'off' ? 'Desactivada' : pref === 'nano' ? 'Activada: IA de Chrome (Gemini Nano)' : `Activada: modelo ${ia.MODELOS_IA[pref].nombre.toLowerCase()}`;
+    estadoTxt.textContent = `${actual}. ${nanoOk ? 'Este Chrome trae su propia IA.' : ''} ${d.webgpu ? 'La gráfica admite modelos locales.' : 'Este navegador no admite modelos locales (falta WebGPU).'}`;
+    const cerrarY = (fn) => () => {
+      document.querySelector('.fondo')?.remove();
+      fn();
+    };
+    if (nanoOk && pref !== 'nano') botones.append(h('button', { class: 'btn', type: 'button', onclick: cerrarY(() => activarIA('nano')) }, 'Usar la IA de Chrome (recomendado en el PC)'));
+    if (d.webgpu) {
+      if (pref !== 'rapida') botones.append(h('button', { class: 'btn', type: 'button', onclick: cerrarY(() => activarIA('rapida')) }, `IA rápida · ${ia.MODELOS_IA.rapida.tamano}`));
+      if (pref !== 'lista') botones.append(h('button', { class: 'btn', type: 'button', onclick: cerrarY(() => activarIA('lista')) }, `IA más lista · ${ia.MODELOS_IA.lista.tamano}`));
+    }
+    if (pref !== 'off') {
+      botones.append(h('button', { class: 'btn', type: 'button', onclick: () => {
+        ia.guardarPreferencia('off');
+        ia.descargar();
+        aviso('IA desactivada');
+        document.querySelector('.fondo')?.remove();
+      } }, 'Desactivar la IA'));
+    }
+  });
+  return caja;
+}
+
 function abrirAjustes() {
   const nube = estado.modo === 'nube';
   const contenido = h('div', null,
@@ -1165,6 +1411,7 @@ function abrirAjustes() {
       'Notification' in window ? h('button', { class: 'btn', type: 'button', onclick: async () => { const r = await Notification.requestPermission(); aviso(r === 'granted' ? 'Avisos activados' : 'Avisos no permitidos'); } }, 'Activar avisos de citas (15 min antes)') : null,
       h('button', { class: 'btn', type: 'button', onclick: importarTareasIniciales }, 'Importar las 9 tareas iniciales'),
       h('button', { class: 'btn', type: 'button', onclick: () => location.reload() }, 'Recargar la app')),
+    seccionIA(),
     estado.memoria.length
       ? h('div', null,
         h('label', { class: 'campo' }, `Lo que he aprendido (${estado.memoria.length})`),

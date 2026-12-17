@@ -338,6 +338,41 @@ export function parsePregunta(texto, ahora = new Date()) {
     || /^(que|qué|cuando|cuándo|cuanto|cuánto|cuantos|cuántos|cuantas|cuántas|quien|quién|donde|dónde|como|cómo|hay|tengo|queda|quedan|cual|cuál|dime|enseñame|muestrame|ensename)\b/.test(norm(t));
 
   if (/^(hola|buenas|buenos dias|buenas tardes|buenas noches|hey|que tal)\b/.test(n)) return { tipo: 'pregunta', sobre: 'saludo' };
+
+  // Búsquedas en internet (sin que haga falta que sea pregunta)
+  const original = texto.trim().replace(/^¿/, '').replace(/\?+\s*$/, '');
+  const no = norm(original);
+  const desde = (m) => original.slice(m.index + m[0].length).trim();
+  const noEsAgenda = !/\b(correo|email|tarea|cita|evento|reunion|calendario|agenda)\b/.test(no);
+  let mm;
+  if (noEsAgenda && (mm = /^(?:busca(?:me)?|buscame|encuentra(?:me)?|donde esta|donde queda|dime donde esta|direccion de|la direccion de|ubicacion de)\s+(?:el\s+|la\s+|los\s+|las\s+)?(?:sitio\s+|lugar\s+|direccion\s+de\s+)?/.exec(no))) {
+    const consulta = desde(mm);
+    if (consulta.length > 2) return { tipo: 'pregunta', sobre: 'lugar', consulta };
+  }
+  if (/\b(tiempo hace|tiempo hara|que tiempo|el tiempo|llover|lluvia|llueve|llovera|temperatura|calor|frio|nevar|nevara|viento)\b/.test(no) && !/\b(tiempo libre|a tiempo|mucho tiempo|cuanto tiempo)\b/.test(no)) {
+    const mEn = /\ben\s+([a-zñ][a-zñ\s-]{2,40})$/.exec(no.replace(/\b(hoy|manana|pasado manana|esta tarde|este fin de semana|el (lunes|martes|miercoles|jueves|viernes|sabado|domingo))\b/g, '').trim());
+    let lugar = '';
+    if (mEn) {
+      const i = no.indexOf(mEn[1]);
+      lugar = i >= 0 ? original.slice(i, i + mEn[1].length).trim() : mEn[1];
+    }
+    let f = hoy;
+    if (/\bpasado manana\b/.test(no)) f = sumarDias(hoy, 2);
+    else if (/\bmanana\b/.test(no)) f = sumarDias(hoy, 1);
+    else {
+      const d = /\b(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/.exec(no);
+      if (d) {
+        let dif = (NOMBRES_DIA.indexOf(d[1]) - hoy.getDay() + 7) % 7;
+        if (dif === 0) dif = 7;
+        f = sumarDias(hoy, dif);
+      }
+    }
+    return { tipo: 'pregunta', sobre: 'tiempo', consulta: lugar, fecha: iso(f) };
+  }
+  if ((mm = /^(?:que es|que son|que significa|quien es|quien fue|quienes son|que fue)\s+(?:el\s+|la\s+|los\s+|las\s+|un\s+|una\s+)?/.exec(no))) {
+    const consulta = desde(mm);
+    if (consulta.length > 1 && noEsAgenda) return { tipo: 'pregunta', sobre: 'saber', consulta };
+  }
   if (/\b(ayuda|que puedes hacer|que sabes hacer|como funciona|que se puede|instrucciones|comandos)\b/.test(n)) return { tipo: 'pregunta', sobre: 'ayuda' };
   if (!interroga) return null;
 
@@ -370,4 +405,13 @@ export function parseSoloHoraFecha(texto, ahora = new Date()) {
   const n = norm(texto);
   const tieneFecha = /\b(hoy|manana|lunes|martes|miercoles|jueves|viernes|sabado|domingo|semana que viene|proxima semana)\b|\d{1,2}[\/-]\d{1,2}|\bel\s+\d{1,2}\b|\bde\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b|\ben\s+\d+\s+dias?\b/.test(n);
   return { fecha: tieneFecha ? o.fecha : '', horaIni: o.horaIni, horaFin: o.horaFin };
+}
+
+// ¿Está clara la orden para las reglas? Si no, se le puede pasar a la IA.
+export function esClaro(texto) {
+  const n = norm(texto).trim();
+  if (/^(tarea|pendiente|recordatorio|apunta|anota|nota|cita|evento|reunion|hecha|hecho|marca|borra|elimina|quita|cancela|envia|manda|escribe|pon en el calendario|a la cita|al evento)\b/.test(n)) return true;
+  if (/\b(en el calendario|en la agenda|en mi agenda|correo|email|ubicacion)\b/.test(n)) return true;
+  const palabras = n.split(/\s+/).filter(Boolean).length;
+  return palabras <= 5 && !/[?¿]/.test(texto);
 }

@@ -1,10 +1,10 @@
 // Hace la app instalable y que abra sin conexión.
-const VERSION = 'pv-v1';
+const VERSION = 'pv-v2';
 const CDN = 'pv-cdn-v1';
 const CASCARON = [
   './', './index.html', './css/app.css', './manifest.webmanifest',
   './js/app.js', './js/util.js', './js/config.js', './js/firebase.js', './js/store.js',
-  './js/google.js', './js/demo.js', './js/ia.js', './js/semilla.js',
+  './js/google.js', './js/demo.js', './js/ia.js', './js/semilla.js', './js/ia-local.js', './js/internet.js',
   './icons/icon-192.png', './icons/icon-512.png',
 ];
 
@@ -14,7 +14,8 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys().then((claves) => Promise.all(claves.filter((k) => k !== VERSION && k !== CDN).map((k) => caches.delete(k))))
+    // Solo borra cachés antiguas de la propia app ("pv-…"); el modelo de IA descargado no se toca.
+    caches.keys().then((claves) => Promise.all(claves.filter((k) => k.startsWith('pv-') && k !== VERSION && k !== CDN).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
