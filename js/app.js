@@ -6,6 +6,7 @@ import * as demo from './demo.js';
 import { parseOrden, parsePregunta, parseSoloHoraFecha, esClaro, coincide, resumenDia, analizarCorreo, colorPorTexto } from './ia.js';
 import * as ia from './ia-local.js';
 import * as red from './internet.js';
+import * as outlook from './outlook.js';
 import { TAREAS_INICIALES } from './semilla.js';
 import { COLORES } from './config.js';
 
@@ -31,6 +32,11 @@ const estado = {
   ocultos: [],
   chat: [],
   memoria: [],
+  eventosOutlook: [],
+  correosOutlook: [],
+  noLeidosOutlook: 0,
+  outlookConectado: false,
+  errorOutlook: '',
   pendiente: null,
   pensando: false,
   progresoIA: '',
@@ -334,11 +340,12 @@ function filaEvento(e, conBorrar) {
     h('div', { class: 'cuerpo' },
       h('div', { class: 'titulo' }, e.titulo),
       h('div', { class: 'meta' }, e.todoElDia ? 'Todo el día' : `${horaDe(e.inicio)} – ${horaDe(e.fin)}`),
+      e.origen === 'outlook' ? h('div', { class: 'meta' }, h('span', { class: 'etq trabajo' }, 'Outlook')) : null,
       e.lugar
         ? h('div', { class: 'meta' },
           h('a', { class: 'enlace', href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.lugar)}`, target: '_blank', rel: 'noopener noreferrer' }, `📍 ${e.lugar}`))
         : null,
-      conBorrar
+      conBorrar && e.origen !== 'outlook'
         ? h('div', { class: 'acciones' },
           h('button', { class: 'btn pequeno peligro', type: 'button', onclick: () => borrarCita(e) }, 'Borrar'))
         : null));
@@ -377,8 +384,10 @@ async function borrarCita(e) {
   }
 }
 
+const todosLosEventos = () => [...estado.eventos, ...estado.eventosOutlook].sort((a, b) => a.inicio - b.inicio);
+
 function eventosDelDia(fechaIso) {
-  return estado.eventos.filter((e) => iso(e.inicio) === fechaIso || (e.todoElDia && iso(e.inicio) <= fechaIso && iso(e.fin) > fechaIso));
+  return todosLosEventos().filter((e) => iso(e.inicio) === fechaIso || (e.todoElDia && iso(e.inicio) <= fechaIso && iso(e.fin) > fechaIso));
 }
 
 function nuevaCita(pre = {}) {
@@ -544,8 +553,15 @@ function vistaCorreo() {
       !correosVisibles().length ? h('p', { class: 'vacio' }, estado.conectado || estado.modo === 'demo' ? (estado.filtroCorreo ? 'No hay correos sin publicidad.' : 'No hay correos.') : 'Conecta Google para ver tu correo.') : null,
       correosVisibles().map(filaCorreo)),
     h('section', { class: 'tarjeta' },
-      h('h2', null, 'Outlook de Tecnotac'),
-      h('p', { class: 'suave' }, 'Pendiente de conectar: necesita que el administrador registre la app en Microsoft. Mientras tanto, el asistente de Claude sigue leyendo ese correo.')),
+      h('h2', null, `Outlook de Tecnotac${estado.outlookConectado ? ' · ' + estado.noLeidosOutlook + ' sin leer' : ''}`,
+        estado.outlookConectado
+          ? h('button', { class: 'btn pequeno', type: 'button', onclick: () => cargarOutlook() }, 'Actualizar')
+          : h('button', { class: 'btn pequeno primario', type: 'button', onclick: conectarOutlook }, 'Conectar Outlook')),
+      estado.errorOutlook ? h('p', { class: 'error' }, estado.errorOutlook) : null,
+      !estado.outlookConectado
+        ? h('p', { class: 'suave' }, 'Solo lectura, con tu cuenta de Tecnotac. No puede enviar ni borrar nada.')
+        : null,
+      estado.correosOutlook.map(filaCorreo)),
   ];
 }
 
@@ -561,7 +577,7 @@ function vistaResumen() {
     googleConectado: estado.conectado || estado.modo === 'demo',
   });
   const prioridades = tareasAbiertas().filter((t) => t.prioridad === 'alta' || (t.fecha && t.fecha <= hoy)).slice(0, 6);
-  const sinLeer = correosVisibles().filter((c) => c.noLeido).slice(0, 4);
+  const sinLeer = [...correosVisibles(), ...estado.correosOutlook].filter((c) => c.noLeido).sort((a, b) => b.fecha - a.fecha).slice(0, 5);
   return [
     bandaConectar(),
     h('section', { class: 'tarjeta destacada briefing' }, lineas.map((l) => h('p', null, l))),
@@ -576,7 +592,7 @@ function vistaResumen() {
         h('h2', null, 'Prioridades', h('button', { class: 'btn pequeno', type: 'button', onclick: () => cambiarPestana('tareas') }, 'Ver todas')),
         prioridades.length ? prioridades.map(filaTarea) : h('p', { class: 'vacio' }, 'Nada urgente.'))),
     h('section', { class: 'tarjeta' },
-      h('h2', null, `Correos sin leer · ${estado.noLeidos}`, h('button', { class: 'btn pequeno', type: 'button', onclick: () => cambiarPestana('correo') }, 'Abrir')),
+      h('h2', null, `Correos sin leer · ${estado.noLeidos + estado.noLeidosOutlook}`, h('button', { class: 'btn pequeno', type: 'button', onclick: () => cambiarPestana('correo') }, 'Abrir')),
       estado.filtroCorreo ? h('p', { class: 'suave' }, 'Sin contar publicidad ni redes sociales.') : null,
       estado.errorCorreo ? h('p', { class: 'error' }, estado.errorCorreo) : null,
       sinLeer.length ? sinLeer.map(filaCorreo) : h('p', { class: 'vacio' }, estado.conectado || estado.modo === 'demo' ? 'Nada sin leer.' : 'Sin conexión con Gmail.')),
@@ -846,10 +862,11 @@ async function responderPregunta(p) {
   }
   if (p.sobre === 'correo') {
     if (!estado.conectado && estado.modo !== 'demo') return 'No estoy conectado a Gmail ahora mismo.';
-    const sinLeer = correosVisibles().filter((c) => c.noLeido);
-    if (!estado.noLeidos) return 'No tienes correos sin leer.';
+    const sinLeer = [...correosVisibles(), ...estado.correosOutlook].filter((c) => c.noLeido).sort((a, b) => b.fecha - a.fecha);
+    if (!estado.noLeidos && !estado.noLeidosOutlook) return 'No tienes correos sin leer.';
     const quien = [...new Set(sinLeer.slice(0, 5).map((c) => c.de))].join(', ');
-    return `Tienes ${estado.noLeidos} correos sin leer${estado.filtroCorreo ? ' (sin contar publicidad)' : ''}.${quien ? '\nLos últimos, de: ' + quien + '.' : ''}`;
+    const trabajo = estado.outlookConectado ? ` y ${estado.noLeidosOutlook} en el Outlook del trabajo` : '';
+    return `Tienes ${estado.noLeidos} correos sin leer en Gmail${estado.filtroCorreo ? ' (sin contar publicidad)' : ''}${trabajo}.${quien ? '\nLos últimos, de: ' + quien + '.' : ''}`;
   }
   if (p.sobre === 'tareas') {
     const abiertas = tareasAbiertas();
@@ -1353,6 +1370,44 @@ async function cargarGoogle() {
   repintar();
 }
 
+// ---------- Outlook del trabajo ----------
+async function cargarOutlook() {
+  if (!outlook.conectado()) {
+    estado.outlookConectado = false;
+    return;
+  }
+  estado.outlookConectado = true;
+  const desde = new Date();
+  desde.setHours(0, 0, 0, 0);
+  const [ev, co] = await Promise.allSettled([outlook.eventos(desde, sumarDias(desde, 15)), outlook.correos(15)]);
+  estado.errorOutlook = '';
+  if (ev.status === 'fulfilled') estado.eventosOutlook = ev.value;
+  else estado.errorOutlook = `Calendario de Outlook: ${ev.reason.message}`;
+  if (co.status === 'fulfilled') {
+    estado.correosOutlook = co.value.lista;
+    estado.noLeidosOutlook = co.value.noLeidos;
+  } else if (!estado.errorOutlook) estado.errorOutlook = `Correo de Outlook: ${co.reason.message}`;
+  repintar();
+}
+
+async function conectarOutlook() {
+  try {
+    const c = await outlook.entrar();
+    if (!c) return;
+    aviso(`Outlook conectado: ${outlook.nombre()}`);
+    await cargarOutlook();
+  } catch (err) {
+    const msg = String(err && err.message ? err.message : err);
+    if (/9002326|cross-origin/i.test(msg)) {
+      aviso('El registro de Microsoft está como «Web» y tiene que ser «Aplicación de página única (SPA)». Díselo al informático.');
+    } else if (/AADSTS65001|consent/i.test(msg)) {
+      aviso('Faltan los permisos: el administrador tiene que conceder el consentimiento.');
+    } else if (!/user_cancelled|popup_window_error/i.test(msg)) {
+      aviso(`No se pudo conectar Outlook: ${msg.slice(0, 120)}`);
+    }
+  }
+}
+
 // ---------- avisos de citas ----------
 function vigilarCitas() {
   const avisadas = new Set(JSON.parse(sessionStorage.getItem('pv_avisadas') || '[]'));
@@ -1411,6 +1466,8 @@ function abrirAjustes() {
     h('div', { class: 'acciones', style: 'display:grid;gap:8px;margin-top:12px' },
       nube ? h('button', { class: 'btn', type: 'button', onclick: () => { conectarGoogle(); } }, 'Volver a conectar Google') : null,
       'Notification' in window ? h('button', { class: 'btn', type: 'button', onclick: async () => { const r = await Notification.requestPermission(); aviso(r === 'granted' ? 'Avisos activados' : 'Avisos no permitidos'); } }, 'Activar avisos de citas (15 min antes)') : null,
+      h('button', { class: 'btn', type: 'button', onclick: () => { document.querySelector('.fondo')?.remove(); if (estado.outlookConectado) { outlook.salir().then(() => { estado.outlookConectado = false; estado.correosOutlook = []; estado.eventosOutlook = []; estado.noLeidosOutlook = 0; repintar(); aviso('Outlook desconectado'); }); } else conectarOutlook(); } },
+        estado.outlookConectado ? `Desconectar Outlook (${outlook.nombre()})` : 'Conectar Outlook de Tecnotac'),
       h('button', { class: 'btn', type: 'button', onclick: importarTareasIniciales }, 'Importar las 9 tareas iniciales'),
       h('button', { class: 'btn', type: 'button', onclick: () => location.reload() }, 'Recargar la app')),
     seccionIA(),
@@ -1565,6 +1622,10 @@ async function arrancar() {
   });
   setInterval(() => estado.cuentas && !document.hidden && cargarGoogle(), 5 * 60000);
   vigilarCitas();
+  outlook.recuperarSesion().then((ok) => {
+    if (ok) cargarOutlook();
+  }).catch(() => {});
+  setInterval(() => estado.outlookConectado && !document.hidden && cargarOutlook(), 5 * 60000);
 
   if (new URLSearchParams(location.search).has('demo') || localStorage.getItem('pv_demo') === '1') {
     iniciarDemo();

@@ -21,6 +21,15 @@ export const SCOPES = [
   'https://www.googleapis.com/auth/gmail.send',
 ];
 
+// Outlook de Tecnotac (registro de aplicación en Microsoft Entra, 17/12/2026).
+// Estos identificadores no son secretos: el acceso lo protege el inicio de sesión de Microsoft.
+export const MICROSOFT = {
+  clientId: 'a708aa7a-d6dd-4346-9532-e4382072241a',
+  tenantId: '795aaa62-1546-413a-a3af-da2bcf0fbb84',
+  cuenta: 'pedro.riera@tecnotac.es',
+  scopes: ['User.Read', 'Mail.Read', 'Calendars.Read'],
+};
+
 // Remitentes que se ven siempre, aunque Gmail los meta en Promociones o Redes sociales.
 export const REMITENTES_SIEMPRE = ['linkedin.com', 'instagram.com', 'amazon.es', 'amazon.com'];
 

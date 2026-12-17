@@ -166,3 +166,4 @@ body.en-chat .app { padding-bottom: 150px; }
 }
 body.en-chat .avisos { bottom: calc(58px + 72px + env(safe-area-inset-bottom)); }
 @media (min-width: 860px) { body.en-chat .avisos { bottom: 92px; } }
+.etq.trabajo { background: #123a4f; color: #8fe3ff; }
