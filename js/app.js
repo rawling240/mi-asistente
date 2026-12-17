@@ -24,7 +24,7 @@ const estado = {
   errorCal: '',
   errorCorreo: '',
   cargando: false,
-  pestana: 'resumen',
+  pestana: 'chat',
   borrandoId: null,
   verHechas: false,
   filtroCorreo: localStorage.getItem('pv_filtro_correo') !== 'todo',
@@ -81,6 +81,7 @@ function repintar() {
     return;
   }
   estado.repintarPendiente = false;
+  document.body.classList.toggle('en-chat', estado.pestana === 'chat');
   pintarMenu();
   const v = vaciar($('vista'));
   const vistas = { chat: vistaChat, resumen: vistaResumen, agenda: vistaAgenda, tareas: vistaTareas, correo: vistaCorreo, diario: vistaDiario };

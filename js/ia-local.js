@@ -112,10 +112,33 @@ export async function cargar(pref = preferencia(), alProgreso = () => {}) {
         const m = MODELOS[pref] || MODELOS.rapida;
         const modelo = `${m.base}-${disp.f16 ? 'q4f16_1' : 'q4f32_1'}-MLC`;
         const webllm = await import(WEBLLM);
-        const engine = await webllm.CreateMLCEngine(modelo, {
-          initProgressCallback: (p) => alProgreso(p.text || 'Cargando…', p.progress || 0),
-        });
-        motor = { tipo: 'webllm', pref, engine, modelo };
+        const progreso = (p) => {
+          const t = String(p.text || '');
+          const texto = /cache|fetch/i.test(t) && !/finish|loading model from cache/i.test(t) ? 'Descargando la IA…' : 'Cargando la IA…';
+          alProgreso(texto, p.progress || 0);
+        };
+        // En algunos móviles la caché normal del navegador falla con archivos grandes:
+        // se reintenta guardando el modelo en IndexedDB y, si no, en OPFS.
+        let ultimoError = null;
+        const guardado = localStorage.getItem('pv_ia_cache');
+        const orden = [...new Set([guardado, 'cache', 'indexeddb', 'opfs'].filter(Boolean))];
+        for (const cacheBackend of orden) {
+          try {
+            const engine = await webllm.CreateMLCEngine(modelo, {
+              appConfig: { ...webllm.prebuiltAppConfig, cacheBackend },
+              initProgressCallback: progreso,
+            });
+            motor = { tipo: 'webllm', pref, engine, modelo, cacheBackend };
+            localStorage.setItem('pv_ia_cache', cacheBackend);
+            break;
+          } catch (err) {
+            ultimoError = err;
+            const msg = String((err && err.message) || err);
+            if (!/cache|network|quota|storage|fetch|opfs|indexeddb/i.test(msg)) throw err;
+            alProgreso('La descarga ha fallado; lo intento de otra forma…', 0);
+          }
+        }
+        if (!motor) throw ultimoError || new Error('No se ha podido descargar la IA');
       }
       return motor;
     } finally {
