@@ -329,7 +329,7 @@ function vistaTareas() {
 function bandaConectar() {
   if (estado.conectado || estado.modo === 'demo') return null;
   return h('div', { class: 'banda' },
-    h('span', null, 'Conecta Google para ver tus citas y tu correo (dura 1 hora).'),
+    h('span', null, 'Toca la pantalla o pulsa Conectar para seguir viendo tus citas y tu correo de Google.'),
     h('button', { class: 'btn pequeno primario', type: 'button', onclick: conectarGoogle }, 'Conectar'));
 }
 
@@ -1334,7 +1334,41 @@ function configurarDictado() {
 }
 
 // ---------- Google ----------
+// Google solo renueva el permiso dentro de un gesto tuyo, así que se aprovecha
+// el primer toque o clic que des en la app después de que caduque.
+let esperandoGesto = false;
+function vigilarPermisoGoogle() {
+  const intentar = async () => {
+    esperandoGesto = false;
+    if (estado.modo !== 'nube' || google.hayToken()) return;
+    const ok = await google.renovarEnSilencio();
+    if (ok) {
+      estado.conectado = true;
+      await cargarGoogle();
+    } else {
+      armar();
+    }
+  };
+  const armar = () => {
+    if (esperandoGesto) return;
+    esperandoGesto = true;
+    document.addEventListener('pointerdown', intentar, { once: true, capture: true });
+    document.addEventListener('keydown', intentar, { once: true, capture: true });
+  };
+  setInterval(() => {
+    if (estado.modo === 'nube' && !google.hayToken()) armar();
+  }, 60000);
+  if (estado.modo === 'nube' && !google.hayToken()) armar();
+}
+
 async function conectarGoogle() {
+  // Primero se intenta reaprovechar la sesión de Google: suele entrar sin preguntar nada
+  if (estado.modo === 'nube' && !google.hayToken() && (await google.renovarEnSilencio())) {
+    estado.conectado = true;
+    await cargarGoogle();
+    aviso('Google conectado');
+    return;
+  }
   try {
     const u = await google.entrar();
     if (!u) return; // se está entrando por redirección: la página se recarga
@@ -1565,8 +1599,7 @@ async function iniciarNube(user) {
   estado.conectado = google.hayToken();
   repintar();
   cargarGoogle();
-  // Mientras la app esté abierta, el permiso se renueva solo cada 50 minutos
-  setInterval(() => estado.modo === 'nube' && google.renovarEnSilencio(), 50 * 60000);
+  vigilarPermisoGoogle();
 }
 
 function iniciarDemo() {

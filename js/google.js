@@ -42,7 +42,9 @@ function cargarGis() {
   return gis;
 }
 
-// Devuelve true si ha conseguido un permiso nuevo. Nunca abre ventanas ni interrumpe.
+// Pide otro permiso a Google reaprovechando la sesión que ya tienes abierta en el navegador.
+// Google obliga a abrir una ventana, así que esto solo funciona desde un toque o un clic tuyo:
+// se abre y se cierra sola en un instante, sin pedir cuenta ni permisos otra vez.
 export async function renovarEnSilencio() {
   if (leerToken()) return true;
   if (renovando) return renovando;
