@@ -1622,6 +1622,8 @@ async function iniciarNube(user) {
   suscribirTodo();
   estado.conectado = google.hayToken();
   repintar();
+  const subir = $('subir');
+  if (subir) subir.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
   google.prepararRenovacion();
   cargarGoogle();
   vigilarPermisoGoogle();

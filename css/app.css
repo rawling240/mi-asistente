@@ -175,3 +175,27 @@ body.en-chat .avisos { bottom: calc(58px + 72px + env(safe-area-inset-bottom)); 
   .rejilla.mitades > .tarjeta { overflow-y: auto; min-height: 0; }
   .rejilla.mitades > .tarjeta > h2 { position: sticky; top: -14px; background: var(--panel); padding: 4px 0 8px; margin: -4px 0 6px; z-index: 2; }
 }
+
+/* Boton para volver a la cabecera, solo en el chat */
+.subir { display: none; }
+body.en-chat .subir {
+  display: flex;
+  position: fixed;
+  right: 14px;
+  top: 58%;
+  z-index: 40;
+  width: 46px;
+  height: 46px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--borde);
+  border-radius: 50%;
+  background: var(--tarjeta);
+  color: var(--texto);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+}
+body.en-chat .subir:hover { background: var(--fondo2); }
+body.en-chat .subir:active { transform: scale(.94); }
