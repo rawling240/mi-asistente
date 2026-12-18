@@ -1262,8 +1262,18 @@ function configurarOrden() {
     const campo = $('orden-texto');
     const texto = campo.value.trim();
     if (!texto) return;
+    // Si el permiso de Google ha caducado, se renueva aquí mismo (enviar cuenta como gesto tuyo)
+    // y la orden espera a que vuelva la conexión antes de ejecutarse
+    const renovando = estado.modo === 'nube' && !google.hayToken() ? google.renovarEnSilencio() : null;
     campo.value = '';
     verOrdenLimpiar();
+    if (renovando || (estado.modo === 'nube' && !estado.conectado && google.hayToken())) {
+      const ok = renovando ? await renovando : true;
+      if (ok && !estado.conectado) {
+        estado.conectado = true;
+        await cargarGoogle();
+      }
+    }
     await procesarMensaje(texto);
   });
   configurarDictado();
