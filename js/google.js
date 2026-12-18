@@ -221,6 +221,23 @@ export async function eventos(desde, hasta) {
   return (d.items || []).filter((e) => e.status !== 'cancelled').map(aEvento);
 }
 
+// Busca citas por texto en el calendario, desde hoy hasta dentro de un año
+export async function buscarEventos(texto, dias = 365) {
+  const desde = new Date();
+  desde.setHours(0, 0, 0, 0);
+  const hasta = new Date(desde.getTime() + dias * 86400000);
+  const p = new URLSearchParams({
+    q: texto,
+    timeMin: desde.toISOString(),
+    timeMax: hasta.toISOString(),
+    singleEvents: 'true',
+    orderBy: 'startTime',
+    maxResults: '20',
+  });
+  const d = await api(`${CAL}?${p}`);
+  return (d.items || []).filter((e) => e.status !== 'cancelled').map(aEvento);
+}
+
 function fechaHoraLocal(fecha, hora) {
   return `${fecha}T${hora}:00`;
 }

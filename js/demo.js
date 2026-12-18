@@ -85,3 +85,10 @@ export async function enviarCorreo({ para, asunto }) {
   console.log('Modo demo: no se envía nada', para, asunto);
   return { id: 'demo' };
 }
+
+export async function buscarEventos(texto) {
+  const desde = new Date();
+  const lista = await eventos(desde, new Date(desde.getTime() + 365 * 86400000));
+  const n = texto.toLowerCase();
+  return lista.filter((e) => e.titulo.toLowerCase().includes(n));
+}

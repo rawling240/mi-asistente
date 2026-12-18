@@ -754,11 +754,26 @@ async function ejecutarOrden(texto) {
   }
   if (o.tipo === 'ubicacion') {
     if (!estado.conectado && estado.modo !== 'demo') return 'Para cambiar citas tengo que conectarme a Google.';
-    const citas = estado.eventos.filter((e) => coincide(e.titulo, o.busca));
-    if (!citas.length) return `No encuentro ninguna cita que se llame «${o.busca}» en los próximos 15 días.`;
-    if (citas.length > 1) return `Hay varias que encajan: ${citas.slice(0, 3).map((e) => e.titulo.slice(0, 30)).join(' / ')}. ¿Cuál de ellas?`;
-    await ponerUbicacion(citas[0], o.lugar);
-    return `Ubicación de «${citas[0].titulo}»: ${o.lugar}`;
+    let citas = estado.eventos.filter((e) => coincide(e.titulo, o.busca));
+    // Si no está en las próximas dos semanas, se busca en todo el año que viene
+    if (!citas.length || o.fecha) {
+      try {
+        const lejos = (await estado.cuentas.buscarEventos(o.busca)).filter((e) => coincide(e.titulo, o.busca));
+        const ids = new Set(citas.map((e) => e.id));
+        citas = [...citas, ...lejos.filter((e) => !ids.has(e.id))];
+      } catch { /* sin conexión: se queda con lo que hay */ }
+    }
+    if (o.fecha) {
+      const delDia = citas.filter((e) => iso(e.inicio) === o.fecha);
+      if (delDia.length) citas = delDia;
+    }
+    if (!citas.length) return `No encuentro ninguna cita que se llame «${o.busca}»${o.fecha ? ' el ' + etiquetaDia(o.fecha).toLowerCase() : ''} en tu calendario.`;
+    if (citas.length > 1) return `Hay varias que encajan: ${citas.slice(0, 3).map((e) => `${e.titulo.slice(0, 30)} (${etiquetaDia(iso(e.inicio)).toLowerCase()})`).join(' / ')}. Dime también el día.`;
+    // Busca la dirección real (p. ej. «Imed de Alicante» → calle y número) para que el enlace de Maps sea exacto
+    let lugar = o.lugar;
+    try { lugar = await mejorarLugar(o.lugar); } catch { /* sin internet: el nombre tal cual */ }
+    await ponerUbicacion(citas[0], lugar);
+    return `Ubicación de «${citas[0].titulo}» (${etiquetaDia(iso(citas[0].inicio)).toLowerCase()}): ${lugar}`;
   }
   if (o.tipo === 'nota') {
     const id = almacen.nuevoId();

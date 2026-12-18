@@ -8,9 +8,9 @@ const NOMBRES_MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'jul
 
 export function colorPorTexto(texto) {
   const n = norm(texto);
-  if (/dentista|medic|doctor|hospital|analitica|revision|pediatra|fisio|oculista|cardiolog|ginecolog|matrona|ecograf|urgencias|centro de salud|enfermer|vacuna/.test(n)) return { clave: 'medico', id: COLORES.medico };
+  if (/dentista|medic|doctor|hospital|analitica|revision medica|revision de la vista|pediatra|\beco\b|imed|clinica|fisio|oculista|cardiolog|ginecolog|matrona|ecograf|urgencias|centro de salud|enfermer|vacuna/.test(n)) return { clave: 'medico', id: COLORES.medico };
   if (/\bcena\b|comida con|cumple|quedada|amigos|boda|fiesta|cafe con|\bcopa\b|barbacoa|celebr|bautizo|comunion/.test(n)) return { clave: 'social', id: COLORES.social };
-  if (/reunion|cliente|proveedor|taller|tecnotac|entrega|visita|presupuesto|videollamada|teams|llamada|feria/.test(n)) return { clave: 'trabajo', id: COLORES.trabajo };
+  if (/reunion|cliente|proveedor|taller|tecnotac|molde|matriz|troquel|revision|entrega|visita|presupuesto|videollamada|teams|llamada|feria/.test(n)) return { clave: 'trabajo', id: COLORES.trabajo };
   return { clave: 'ninguno', id: null };
 }
 
@@ -78,9 +78,12 @@ export function parseOrden(texto, ahora = new Date()) {
   // ¿Es cambiar la ubicación de una cita que ya existe? (no lleva hora: con hora se entiende que es una cita nueva)
   const palabraUb = /\b(?:ubicacion|lugar|sitio|direccion)\b/.test(n);
   const palabraCita = /\b(?:cita|evento|reunion)\b/.test(n);
-  const palabraVerbo = /\b(?:a[nñ]ad\w*|pon\w*|cambi\w*|actualiz\w*|met\w*|asign\w*)\b/.test(n);
-  const hayHora = /\b(?:a\s+las?\s+\d|\d{1,2}[:.]\d{2})/.test(n);
-  if (palabraUb && palabraCita && palabraVerbo && !hayHora) {
+  const VERBOS_UB = 'a[nñ]ad\\w*|pon\\w*|cambi\\w*|actualiz\\w*|met\\w*|asign\\w*|incorpor\\w*|inclu\\w*|agreg\\w*|indic\\w*';
+  const palabraVerbo = new RegExp(`\\b(?:${VERBOS_UB})\\b`).test(n);
+  // «la cita de X es en Y»: tambien es poner la ubicacion
+  const esEn = /\b(?:cita|evento|reunion)\b.{2,80}?\bes\s+en\s+/.test(n);
+  const hayHora = /\b(?:a\s+las?\s+\d|\d{1,2}[:]\d{2})/.test(n);
+  if (palabraUb && palabraCita && (palabraVerbo || esEn) && !hayHora) {
     const trozo = (m, g) => {
       const pos = m[0].indexOf(m[g]);
       return t.slice(m.index + pos, m.index + pos + m[g].length);
@@ -96,16 +99,27 @@ export function parseOrden(texto, ahora = new Date()) {
     const p2 = /\b(?:ubicacion|lugar|sitio|direccion)\b\s*(?::|en\s+|es\s+)?\s*(.{2,}?)\s+(?:a|en|para)\s+(?:la\s+|el\s+)?(?:cita|evento|reunion)\b\s*(?:de la\s+|del\s+|de\s+)?(.{2,})$/.exec(n);
     // «cambia la ubicación de la cita X a Y»
     const p3 = /\b(?:ubicacion|lugar|sitio|direccion)\b\s*(?:de la|del|de)\s+(?:cita|evento|reunion)?\s*(.{2,60}?)\s+(?:a|por|es)\s+(.{2,})$/.exec(n);
+    // «la cita (que hemos puesto) de X es en Y (incorpora la ubicación)»
+    const p4 = /\b(?:cita|evento|reunion)\b\s*(?:que\s+(?:hemos|he|has|tengo|tenemos)\s+(?:puesto|creado|apuntado|metido)\s+)?(?:de la\s+|del\s+|de\s+|para\s+)?(.{2,60}?)\s+es\s+en\s+(.{2,})$/.exec(n);
     let busca = '';
     let donde = '';
     if (p1) { busca = trozo(p1, 1); donde = trozo(p1, 2); }
     else if (p2) { donde = trozo(p2, 1); busca = trozo(p2, 2); }
     else if (p3) { busca = trozo(p3, 1); donde = trozo(p3, 2); }
+    else if (p4) { busca = trozo(p4, 1); donde = trozo(p4, 2); }
     const mc = /["“”«»]([^"“”«»]{2,80})["“”«»]/.exec(t);
     if (mc) busca = mc[1];
+    // Quita del lugar la coletilla «incorpora/añade la ubicación…»
+    donde = donde.replace(new RegExp(`[\\s,.;]+(?:y\\s+)?(?:${VERBOS_UB})\\b.*$`, 'i'), '');
+    // La fecha que acompañe al nombre sirve para elegir la cita, no forma parte del nombre
+    const fecha = parseSoloHoraFecha(busca, ahora).fecha || '';
+    busca = busca
+      .replace(/^(?:que\s+(?:hemos|he|has|tengo|tenemos)\s+(?:puesto|creado|apuntado|metido)\s+)?(?:de la\s+|del\s+|de\s+)?/i, '')
+      .replace(/\s+(?:del?|el|para el|para)\s+(?:d[ií]a\s+)?(?:\d|hoy|ma[nñ]ana|pasado|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|pr[oó]xim).*$/i, '')
+      .replace(/\s+(?:d[ií]a\s+)?\d{1,2}[\/.-]\d{1,2}(?:[\/.-]\d{2,4})?.*$/i, '');
     busca = limpiar(busca);
     donde = limpiar(donde);
-    if (busca && donde.length > 2) return { tipo: 'ubicacion', busca, lugar: donde };
+    if (busca && donde.length > 2) return { tipo: 'ubicacion', busca, lugar: donde, fecha };
   }
 
   let tipo = 'tarea';
