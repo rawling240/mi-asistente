@@ -111,6 +111,7 @@ function pintarMenu() {
   });
 }
 function cambiarPestana(id) {
+  if (id === 'chat') chatVisto = '';
   estado.pestana = id;
   estado.borrandoId = null;
   repintar();
@@ -1220,6 +1221,7 @@ function conEnlaces(texto) {
   return partes;
 }
 
+let chatVisto = '';
 function vistaChat() {
   const msgs = [...estado.chat].sort((a, b) => (a.creado || '').localeCompare(b.creado || '')).slice(-60);
   const caja = h('section', { class: 'tarjeta' },
@@ -1231,7 +1233,12 @@ function vistaChat() {
           h('span', { class: 'hora' }, horaDe(new Date(m.creado || Date.now())))))
         : h('p', { class: 'vacio' }, 'Escríbeme arriba lo que necesites: «¿qué tengo mañana?», «tarea comprar brocas», «cita dentista el jueves a las 17:30»… Escribe «ayuda» para ver todo lo que sé hacer.'),
       estado.pensando ? h('div', { class: 'msg el pensando' }, estado.progresoIA || 'Pensando…') : null));
-  setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 60);
+  // Solo baja al final cuando hay algo nuevo en la conversación, no en cada repintado
+  const firma = `${msgs.length}|${msgs.length ? msgs[msgs.length - 1].creado : ''}|${estado.pensando ? estado.progresoIA || 1 : 0}`;
+  if (firma !== chatVisto) {
+    chatVisto = firma;
+    setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 60);
+  }
   return [caja];
 }
 
@@ -1647,8 +1654,6 @@ async function iniciarNube(user) {
   suscribirTodo();
   estado.conectado = google.hayToken();
   repintar();
-  const subir = $('subir');
-  if (subir) subir.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
   google.prepararRenovacion();
   cargarGoogle();
   vigilarPermisoGoogle();
@@ -1716,6 +1721,9 @@ async function arrancar() {
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
   configurarOrden();
+  // Botones del chat para ir a la cabecera y al final de la conversación
+  $('subir').onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
+  $('bajar').onclick = () => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
   $('btn-ajustes').addEventListener('click', abrirAjustes);
   $('btn-instalar').addEventListener('click', async () => {
     if (!avisoInstalar) return;

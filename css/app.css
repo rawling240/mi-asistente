@@ -176,25 +176,31 @@ body.en-chat .avisos { bottom: calc(58px + 72px + env(safe-area-inset-bottom)); 
   .rejilla.mitades > .tarjeta > h2 { position: sticky; top: -14px; background: var(--panel); padding: 4px 0 8px; margin: -4px 0 6px; z-index: 2; }
 }
 
-/* Boton para volver a la cabecera, solo en el chat */
-.subir { display: none; }
-body.en-chat .subir {
+/* Botones para ir arriba y al final, solo en el chat */
+.saltos { display: none; }
+body.en-chat .saltos {
   display: flex;
+  flex-direction: column;
+  gap: 10px;
   position: fixed;
   right: 14px;
-  top: 58%;
+  top: 52%;
   z-index: 40;
+}
+.salto {
+  display: flex;
   width: 46px;
   height: 46px;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--borde);
+  border: 2px solid var(--cian);
   border-radius: 50%;
-  background: linear-gradient(135deg, #1cb8e6, #2f7bff);
-  color: #04101f;
-  font-size: 20px;
+  background: var(--panel2);
+  color: var(--cian);
+  font-size: 22px;
+  font-weight: 700;
   line-height: 1;
   cursor: pointer;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .5);
 }
-body.en-chat .subir:active { transform: scale(.94); }
+.salto:active { transform: scale(.94); }

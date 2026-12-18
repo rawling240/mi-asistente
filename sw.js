@@ -1,5 +1,5 @@
 // Hace la app instalable y que abra sin conexión.
-const VERSION = 'pv-v7';
+const VERSION = 'pv-v8';
 const CDN = 'pv-cdn-v1';
 const CASCARON = [
   './', './index.html', './css/app.css', './manifest.webmanifest',
